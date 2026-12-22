@@ -1,0 +1,24 @@
+#!/bin/sh
+# Runs GNOME Shell (Mutter) as the compositor with the Elve bridge extension,
+# then starts the Elve shell ($1). The extension hides GNOME's panel/overview
+# while the Elve taskbar is attached.
+START="$1"
+HERE=$(cd "$(dirname "$0")" && pwd)
+export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=ElveShell:GNOME
+export ELVE_COMPOSITOR=mutter
+"$HERE/install-gnome.sh" >/dev/null 2>&1 || true
+(
+  # wait for the bridge to appear on the bus, then launch the shell
+  i=0
+  while [ $i -lt 100 ]; do
+    if command -v busctl >/dev/null 2>&1 && busctl --user status org.elve.Shell >/dev/null 2>&1; then break; fi
+    i=$((i+1)); sleep 0.3
+  done
+  sleep 0.5
+  exec sh -c "$START"
+) &
+if [ -z "$DBUS_SESSION_BUS_ADDRESS" ] && command -v dbus-run-session >/dev/null 2>&1; then
+  exec dbus-run-session -- gnome-shell --wayland
+fi
+exec gnome-shell --wayland

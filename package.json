@@ -1,0 +1,19 @@
+{
+  "name": "Elve Shell",
+  "description": "Elve Shell",
+  "scripts": {
+    "start": "node scripts/start-nw.js",
+    "start-nw": "node scripts/start-nw.js",
+    "build-native": "sh ElveShell/Taskbar/native/build.sh all",
+    "build-appimage": "sh scripts/build-appimage.sh"
+  },
+  "dependencies": {
+    "nw": "^0.85.0",
+    "sortablejs": "^1.15.2",
+    "dbus-next": "^0.10.2"
+  },
+  "devDependencies": {
+    "node-addon-api": "^8.5.0",
+    "node-gyp": "^10.0.0"
+  }
+}

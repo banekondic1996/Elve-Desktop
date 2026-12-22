@@ -1,0 +1,50 @@
+#!/bin/sh
+# Login-session entry point: starts the compositor, which then starts the shell.
+# Settings come from ~/.config/elve/session.env (written by scripts/install-session.sh):
+#   ELVE_COMPOSITOR=labwc|kwin|mutter      ELVE_NODE=/path/to/node      NW_BIN=/path/to/nw
+# Other switches (environment or session.env):
+#   ELVE_SOFTWARE_RENDER=auto|1|0   labwc: WLR_RENDERER=pixman. auto = only inside a virtual machine.
+#   ELVE_LABWC_CONFIG=0             labwc: do not generate the config with the Desktop/Taskbar window rules
+ROOT=$(dirname "$(readlink -f "$0")")/..
+ENV_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/elve/session.env"
+[ -f "$ENV_FILE" ] && . "$ENV_FILE"
+
+export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=ElveShell
+export MOZ_ENABLE_WAYLAND=1
+mkdir -p "$HOME/.cache/elve"
+
+# Packaged: the AppImage starts the shell itself (APPIMAGE is set while it runs, and wins over a stale path).
+[ -n "$APPIMAGE" ] && ELVE_APPIMAGE="$APPIMAGE"
+if [ -n "$ELVE_APPIMAGE" ]; then
+  START="$ELVE_APPIMAGE --shell"
+else
+  NODE="${ELVE_NODE:-node}"
+  START="$NODE $ROOT/scripts/start-nw.js --wait"
+fi
+
+is_vm() {
+  if command -v systemd-detect-virt >/dev/null 2>&1; then systemd-detect-virt --vm -q 2>/dev/null; return $?; fi
+  grep -qw hypervisor /proc/cpuinfo 2>/dev/null
+}
+
+case "${ELVE_COMPOSITOR:-labwc}" in
+  kwin)  exec kwin_wayland --xwayland --exit-with-session="$START" >>"$HOME/.cache/elve/session.log" 2>&1 ;;
+  mutter) exec "$ROOT/scripts/elve-gnome-session" "$START" >>"$HOME/.cache/elve/session.log" 2>&1 ;;
+  *)
+    # Inside a virtual machine wlroots cannot use the (virtual) GPU: use the pixman software renderer.
+    if [ -z "$WLR_RENDERER" ]; then
+      case "${ELVE_SOFTWARE_RENDER:-auto}" in
+        1|yes|true|on) SOFT=1 ;;
+        0|no|false|off) SOFT=0 ;;
+        *) if is_vm; then SOFT=1; else SOFT=0; fi ;;
+      esac
+      if [ "$SOFT" = 1 ]; then export WLR_RENDERER=pixman; echo "[elve-session] virtual machine: WLR_RENDERER=pixman" >>"$HOME/.cache/elve/session.log"; fi
+    fi
+    LABWC_CFG=""
+    if [ "${ELVE_LABWC_CONFIG:-1}" != 0 ] && [ -x "$ROOT/scripts/elve-labwc-config" ]; then
+      LABWC_CFG=$("$ROOT/scripts/elve-labwc-config" 2>>"$HOME/.cache/elve/session.log") || LABWC_CFG=""
+    fi
+    if [ -n "$LABWC_CFG" ]; then exec labwc -C "$LABWC_CFG" -S "$START" >>"$HOME/.cache/elve/session.log" 2>&1; fi
+    exec labwc -S "$START" >>"$HOME/.cache/elve/session.log" 2>&1 ;;
+esac

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Elve Shell
+Comment=NW.js taskbar and desktop shell for labwc and KWin
+Exec=AppRun
+Icon=elve-shell
+Terminal=false
+Categories=System;

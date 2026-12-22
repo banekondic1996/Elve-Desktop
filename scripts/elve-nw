@@ -1,0 +1,112 @@
+#!/bin/sh
+# elve-nw — sits in front of the real NW.js binary and prepares the display platform.
+#
+#   npm run start-nw  -> scripts/start-nw.js runs this (ELVE_NW_REAL points at the real binary)
+#   AppImage          -> installed as usr/lib/nwjs/nw, the real binary is renamed nw.real, so it
+#                        works however AppRun starts NW.js
+#
+# What it does for every top-level launch (Chromium's own child processes re-exec the real binary
+# through /proc/self/exe and never come through here):
+#   1. chooses Chromium's --ozone-platform:
+#        --ozone-platform=x11|wayland (already on the command line, e.g. from AppRun) wins,
+#        --x11 / --wayland, or ELVE_OZONE=x11|wayland|auto, otherwise auto:
+#        a Wayland session -> wayland, otherwise x11 (XWayland keeps working: Xwayland maps the
+#        X11 input shape to the wl_surface input region).
+#   2. for the Taskbar on native Wayland starts elve-wl-relay and points NW.js at it, so the
+#      fullscreen taskbar window can get a real wl_surface input region.
+#   3. exports ELVE_OZONE for the page (js/input-region-backend.js reads it).
+# If the relay binary is missing, "auto" falls back to XWayland when DISPLAY exists.
+HERE=$(dirname "$(readlink -f "$0")")
+REAL="${ELVE_NW_REAL:-}"
+[ -z "$REAL" ] && [ -x "$HERE/nw.real" ] && REAL="$HERE/nw.real"
+if [ -z "$REAL" ] || [ ! -x "$REAL" ]; then echo "elve-nw: no NW.js binary (set ELVE_NW_REAL)" >&2; exit 127; fi
+
+LOGDIR="${XDG_CACHE_HOME:-$HOME/.cache}/elve"
+mkdir -p "$LOGDIR" 2>/dev/null
+say() { echo "[elve-nw] $*" >&2; }
+
+# ---- arguments: pull out our own switches, remember an explicit ozone choice, find the app -----
+CHOICE="${ELVE_OZONE:-auto}"
+APP=""
+n=$#
+while [ "$n" -gt 0 ]; do
+  a="$1"; shift; n=$((n - 1))
+  case "$a" in
+    --ozone-platform=auto) CHOICE=auto ;;
+    --ozone-platform=x11|--ozone-platform=wayland) CHOICE="${a#--ozone-platform=}" ;;
+    --x11) CHOICE=x11 ;;
+    --wayland) CHOICE=wayland ;;
+    -*) set -- "$@" "$a" ;;
+    *) [ -z "$APP" ] && APP="$a"; set -- "$@" "$a" ;;
+  esac
+done
+case "$CHOICE" in x11|wayland|auto) ;; *) CHOICE=auto ;; esac
+
+# ---- the real compositor socket ----------------------------------------------------------------
+RT="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+REALWL="${ELVE_REAL_WAYLAND_DISPLAY:-$WAYLAND_DISPLAY}"
+case "$REALWL" in elve-wl-*) REALWL="" ;; esac
+if [ -n "$REALWL" ]; then
+  case "$REALWL" in /*) P="$REALWL" ;; *) P="$RT/$REALWL" ;; esac
+  [ -S "$P" ] || REALWL=""
+fi
+if [ -z "$REALWL" ]; then
+  for s in "$RT"/wayland-[0-9]*; do
+    if [ -S "$s" ]; then REALWL=$(basename "$s"); break; fi
+  done
+fi
+
+# ---- platform ----------------------------------------------------------------------------------
+OZONE="$CHOICE"
+if [ "$CHOICE" = auto ]; then
+  if [ -n "$REALWL" ] && { [ "$XDG_SESSION_TYPE" = wayland ] || [ -z "$DISPLAY" ]; }; then OZONE=wayland
+  elif [ -n "$DISPLAY" ]; then OZONE=x11
+  elif [ -n "$REALWL" ]; then OZONE=wayland
+  else OZONE=x11; fi
+fi
+if [ "$OZONE" = wayland ] && [ -z "$REALWL" ]; then say "no Wayland compositor socket found, using x11"; OZONE=x11; fi
+
+IS_TASKBAR=0; APPID=""
+case "${APP%/}" in
+  */Taskbar|Taskbar) IS_TASKBAR=1; APPID=elve-taskbar ;;
+  */Desktop|Desktop) APPID=elve-desktop ;;
+esac
+
+RELAY=""
+if [ "$OZONE" = wayland ] && [ -n "$APPID" ]; then
+  for c in "$ELVE_WL_RELAY" "${APP%/}/native/bin/elve-wl-relay"; do
+    [ -n "$c" ] && [ -x "$c" ] && { RELAY="$c"; break; }
+  done
+  if [ -z "$RELAY" ]; then
+    if [ "$CHOICE" = auto ] && [ -n "$DISPLAY" ]; then
+      say "native Wayland needs native/bin/elve-wl-relay (npm run build-native); using XWayland instead"; OZONE=x11
+    else
+      say "elve-wl-relay is missing: the fullscreen taskbar window will capture all clicks (npm run build-native)"
+    fi
+  fi
+fi
+
+export ELVE_OZONE="$OZONE"
+[ -n "$REALWL" ] && export ELVE_REAL_WAYLAND_DISPLAY="$REALWL"
+[ "$OZONE" = wayland ] && [ -n "$REALWL" ] && export WAYLAND_DISPLAY="$REALWL"
+
+# ---- relay (Taskbar on native Wayland) ---------------------------------------------------------
+if [ -n "$RELAY" ]; then
+  NAME="elve-wl-$$"
+  export XDG_RUNTIME_DIR="$RT"
+  CTL=""; [ "$IS_TASKBAR" = 1 ] && CTL="$NAME.ctl"
+  "$RELAY" --listen "$NAME" --upstream "$REALWL" ${CTL:+--ctl "$CTL"} --app-id "$APPID" --title "${ELVE_WL_TITLE:-top}" --exit-when-idle \
+    >/dev/null 2>"$LOGDIR/wl-relay.log" &
+  i=0
+  while [ "$i" -lt 40 ] && { [ ! -S "$RT/$NAME" ] || { [ -n "$CTL" ] && [ ! -S "$RT/$CTL" ]; }; }; do sleep 0.1; i=$((i + 1)); done
+  if [ -S "$RT/$NAME" ]; then
+    export WAYLAND_DISPLAY="$NAME"; [ -n "$CTL" ] && export ELVE_WL_CTL="$RT/$CTL"
+    say "taskbar: native Wayland through $NAME (compositor $REALWL)"
+  else
+    say "the relay did not start (see $LOGDIR/wl-relay.log); the taskbar will not be click-through"
+  fi
+else
+  say "$( [ "$IS_TASKBAR" = 1 ] && echo taskbar || echo "${APP##*/}" ): ${OZONE}${REALWL:+ (compositor socket $REALWL)}"
+fi
+
+exec "$REAL" "$@" "--ozone-platform=$OZONE" ${APPID:+"--class=$APPID"}

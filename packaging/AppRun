@@ -1,0 +1,56 @@
+#!/bin/sh
+# AppRun for the Elve Shell AppImage.
+#
+#   Elve-Shell.AppImage                       start the Desktop and Taskbar (inside a running Wayland session)
+#   Elve-Shell.AppImage --session             login-session entry point (starts labwc or kwin, then the shell)
+#   Elve-Shell.AppImage --install-session     add/update "Elve Shell" on the login screen  [--compositor labwc|kwin]
+#   Elve-Shell.AppImage --ctl <id>            trigger a shell action (clipboard, layout, launcher ...), for keybinds
+#   Elve-Shell.AppImage --help
+HERE=$(dirname "$(readlink -f "$0")")
+ROOT="$HERE/usr/lib/elve"
+NW="$HERE/usr/lib/nwjs/nw"
+export ELVE_APPDIR="$HERE"
+[ -n "$APPIMAGE" ] && export ELVE_APPIMAGE="$APPIMAGE"
+
+case "$1" in
+  --ctl|ctl)                shift; exec "$ROOT/ElveShell/Taskbar/bin/elve-ctl" "$@" ;;
+  --session)                shift; exec "$ROOT/scripts/elve-session" "$@" ;;
+  --install-session)        shift; exec sh "$ROOT/scripts/install-session.sh" "$@" ;;
+  -h|--help)                sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  ""|--shell)               ;;
+  *)                        echo "unknown option: $1 (try --help)" >&2; exit 1 ;;
+esac
+
+# ── --shell ────────────────────────────────────────────────────────────────────────────────
+# XDG_RUNTIME_DIR owned by another user breaks pactl, D-Bus and Wayland ("not owned by us").
+UID_NOW=$(id -u)
+owned() { [ -n "$1" ] && [ -d "$1" ] && [ "$(stat -c %u "$1" 2>/dev/null)" = "$UID_NOW" ]; }
+if ! owned "$XDG_RUNTIME_DIR" && owned "/run/user/$UID_NOW"; then
+  echo "[elve] XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-(unset)} is not ours; using /run/user/$UID_NOW" >&2
+  export XDG_RUNTIME_DIR="/run/user/$UID_NOW"
+  export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$UID_NOW/bus"
+  unset PULSE_SERVER PULSE_RUNTIME_PATH
+fi
+# Variables from an Electron / VS Code terminal turn Chromium apps into plain node.
+for v in $(env | sed -n 's/^\(ELECTRON_[A-Z_]*\|VSCODE_[A-Z_]*\)=.*/\1/p'); do unset "$v"; done
+# The AppImage runtime sets these; programs the shell launches must not inherit them.
+unset ARGV0 OWD
+
+[ -x "$NW" ] || { echo "[elve] NW.js runtime missing from the AppImage ($NW)" >&2; exit 1; }
+LOG="$HOME/.cache/elve"
+mkdir -p "$LOG"
+# No setuid chrome-sandbox can exist inside an AppImage.
+NW_FLAGS="--no-sandbox --enable-logging=stderr"
+
+"$NW" "$ROOT/ElveShell/Desktop" $NW_FLAGS >"$LOG/desktop.log" 2>&1 &
+DESKTOP_PID=$!
+sleep 1
+"$NW" "$ROOT/ElveShell/Taskbar" $NW_FLAGS >"$LOG/taskbar.log" 2>&1 &
+TASKBAR_PID=$!
+trap 'kill $DESKTOP_PID $TASKBAR_PID 2>/dev/null' INT TERM
+# Stay in the foreground until the taskbar exits (a login session ends when this returns).
+wait $TASKBAR_PID
+CODE=$?
+kill $DESKTOP_PID 2>/dev/null
+[ $CODE -ne 0 ] && { echo "[elve] taskbar exited with $CODE, last lines of $LOG/taskbar.log:" >&2; tail -n 15 "$LOG/taskbar.log" >&2; }
+exit $CODE

@@ -1,0 +1,6 @@
+#!/bin/sh
+# elve-ctl <shortcut-id>   e.g. elve-ctl clipboard
+# Triggers a shell action over D-Bus. Use it from compositor keybinds, e.g. labwc rc.xml:
+#   <keybind key="W-v"><action name="Execute"><command>/path/to/elve-ctl clipboard</command></action></keybind>
+# Ids: layout (switch + show) layout-show (show only) clipboard launcher volume-up volume-down mute window-next window-prev show-desktop
+exec busctl --user call org.elve.Shell /org/elve/Shell org.elve.Shell Trigger s "${1:?usage: elve-ctl <id>}"

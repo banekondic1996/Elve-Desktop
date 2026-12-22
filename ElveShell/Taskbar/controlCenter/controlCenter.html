@@ -1,0 +1,1266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="transparent" content="true">
+  <title>Control Center</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap');
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    :host {
+      --bg: rgba(18, 18, 20, 0.78);
+      --card: rgba(255,255,255,0.07);
+      --card-hover: rgba(255,255,255,0.12);
+      --card-active: rgba(176,176,176,0.24);
+      --border: rgba(255,255,255,0.09);
+      --text: rgba(255,255,255,0.9);
+      --text-dim: rgba(255,255,255,0.45);
+      --accent: #b0b0b0;
+      --accent2: #d6d6d6;
+      --green: #5fff8a;
+      --red: #ff6b6b;
+      --yellow: #ffd06b;
+    }
+
+    :host {
+      display: block;
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+      color: var(--text);
+      user-select: none;
+      overflow: hidden;
+    }
+
+    #cc-root {
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      border-radius: 16px;
+      backdrop-filter: blur(32px) saturate(180%);
+      -webkit-backdrop-filter: blur(32px) saturate(180%);
+      border: 1px solid var(--border);
+      box-shadow: 0 16px 48px rgba(0,0,0,0.65);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* Drag region */
+    #cc-titlebar {
+      height: 36px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px;
+      -webkit-app-region: drag;
+      flex-shrink: 0;
+    }
+    #cc-title { font-size: 12px; font-weight: 600; color: var(--text-dim); letter-spacing: 0.06em; text-transform: uppercase; }
+    #cc-close {
+      -webkit-app-region: no-drag;
+      width: 20px; height: 20px;
+      border-radius: 50%;
+      background: rgba(255,80,80,0.35);
+      display: flex; align-items: center; justify-content: center;
+      cursor: pointer; font-size: 9px; color: transparent;
+      transition: background 0.15s, color 0.15s;
+    }
+    #cc-close:hover { background: #ff5050; color: white; }
+
+    /* Main scroll area */
+    #cc-body {
+      flex: 0 1 auto;
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding: 0 12px 12px;
+      min-height: 0;
+      max-height: calc(100vh - 52px);
+    }
+    #cc-body::-webkit-scrollbar { width: 3px; }
+    #cc-body::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 2px; }
+
+    /* ─── Toggle Grid ─── */
+    .toggle-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .toggle-btn {
+      background: var(--card);
+      border-radius: 12px;
+      padding: 12px 10px 10px;
+      cursor: pointer;
+      transition: background 0.15s;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      position: relative;
+      border: 1px solid transparent;
+    }
+    .toggle-btn:hover { background: var(--card-hover); }
+    .toggle-btn.on { background: var(--card-active); border-color: var(--border); }
+
+    .toggle-icon {
+      width: 28px; height: 28px;
+      border-radius: 8px;
+      background: rgba(255,255,255,0.08);
+      display: flex; align-items: center; justify-content: center;
+    }
+    .toggle-btn.on .toggle-icon { background: var(--card-hover); }
+    .toggle-icon svg { opacity: 0.8; }
+    .toggle-btn.on .toggle-icon svg { opacity: 1; }
+
+    .toggle-label { font-size: 10px; color: var(--text-dim); font-weight: 500; }
+    .toggle-btn.on .toggle-label { color: rgba(255,255,255,0.8); }
+
+    .status-dot {
+      position: absolute;
+      top: 8px; right: 8px;
+      width: 6px; height: 6px;
+      border-radius: 50%;
+      background: var(--text-dim);
+    }
+    .status-dot.green  { background: var(--green); box-shadow: 0 0 4px var(--green); }
+    .status-dot.yellow { background: var(--yellow); box-shadow: 0 0 4px var(--yellow); }
+    .status-dot.red    { background: var(--red); box-shadow: 0 0 4px var(--red); }
+
+    /* ─── Sliders ─── */
+    .slider-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--card);
+      border-radius: 12px;
+      padding: 10px 12px;
+      margin-bottom: 8px;
+    }
+    .slider-row svg { opacity: 0.6; flex-shrink: 0; }
+    .slider-row svg.clickable { cursor: pointer; transition: opacity 0.12s; }
+    .slider-row svg.clickable:hover { opacity: 1; }
+
+    .slider-wrap { flex: 1; position: relative; height: 20px; display: flex; align-items: center; }
+    .slider-track-fill {
+      position: absolute;
+      left: 0; top: 50%;
+      transform: translateY(-50%);
+      height: 4px;
+      background: var(--accent);
+      border-radius: 2px;
+      pointer-events: none;
+      transition: width 0.05s;
+    }
+    input[type=range] {
+      -webkit-appearance: none;
+      width: 100%;
+      height: 4px;
+      background: rgba(255,255,255,0.12);
+      border-radius: 2px;
+      outline: none;
+      cursor: pointer;
+      position: relative;
+      z-index: 1;
+    }
+    input[type=range]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 16px; height: 16px;
+      border-radius: 50%;
+      background: white;
+      cursor: pointer;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.4);
+    }
+    .slider-val { font-size: 11px; color: var(--text-dim); width: 26px; text-align: right; flex-shrink: 0; }
+
+    /* ─── WiFi Panel ─── */
+    #wifi-panel {
+      background: var(--card);
+      border-radius: 12px;
+      padding: 10px;
+      margin-bottom: 8px;
+      display: none;
+    }
+    #wifi-panel.open { display: block; }
+
+    .wifi-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+    }
+    .wifi-header-label { font-size: 11px; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.06em; }
+    #wifi-scan-btn {
+      font-size: 10.5px;
+      color: var(--accent);
+      cursor: pointer;
+      padding: 3px 8px;
+      border-radius: 5px;
+      background: rgba(176,176,176,0.12);
+      transition: background 0.12s;
+    }
+    #wifi-scan-btn:hover { background: rgba(176,176,176,0.22); }
+
+    #wifi-list { display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow-y: auto; }
+    #wifi-list::-webkit-scrollbar { width: 3px; }
+    #wifi-list::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 2px; }
+
+    .wifi-net {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 8px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: background 0.12s;
+    }
+    .wifi-net:hover { background: rgba(255,255,255,0.07); }
+    .wifi-net.connected { background: rgba(95,255,138,0.08); }
+
+    .wifi-actions { display: flex; gap: 6px; padding: 2px 8px 6px; }
+    .wifi-actions button {
+      flex: 1; border: 0; border-radius: 6px; padding: 5px 8px; cursor: pointer;
+      font-size: 11px; color: inherit; background: rgba(255,255,255,0.10);
+    }
+    .wifi-actions button:hover { background: rgba(255,255,255,0.18); }
+    .wifi-name { flex: 1; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .wifi-signal { font-size: 10px; color: var(--text-dim); flex-shrink: 0; }
+    .wifi-lock { font-size: 11px; color: var(--text-dim); flex-shrink: 0; }
+    .wifi-conn-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); flex-shrink: 0; box-shadow: 0 0 4px var(--green); }
+
+    /* Password prompt */
+    #wifi-pw-row {
+      display: none;
+      gap: 6px;
+      margin-top: 8px;
+      align-items: center;
+    }
+    #wifi-pw-row.show { display: flex; }
+    #wifi-pw-row input {
+      flex: 1;
+      padding: 7px 10px;
+      background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 7px;
+      color: white;
+      font-size: 12px;
+      font-family: inherit;
+      outline: none;
+    }
+    #wifi-pw-row input:focus { border-color: var(--accent2); }
+    #wifi-pw-row input::placeholder { color: var(--text-dim); }
+    #wifi-pw-connect {
+      padding: 7px 10px;
+      background: rgba(176,176,176,0.35);
+      border-radius: 7px;
+      cursor: pointer;
+      font-size: 11.5px;
+      font-family: inherit;
+      color: white;
+      border: none;
+      transition: background 0.12s;
+    }
+    #wifi-pw-connect:hover { background: rgba(176,176,176,0.55); }
+
+    #wifi-status { font-size: 10.5px; color: var(--text-dim); margin-top: 5px; min-height: 14px; }
+
+    /* ─── Power Row ─── */
+    .power-row {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 6px;
+      margin-top: 2px;
+    }
+    .power-action {
+      background: var(--card);
+      border-radius: 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 10px 4px 8px;
+      cursor: pointer;
+      transition: background 0.12s;
+    }
+    .power-action:hover { background: var(--card-hover); }
+    .power-action.danger:hover { background: rgba(255,80,80,0.2); }
+    .power-action svg { opacity: 0.75; }
+    .power-action:hover svg { opacity: 1; }
+    .power-action span { font-size: 9px; color: var(--text-dim); }
+    .power-action:hover span { color: var(--text); }
+
+    /* Loading spinner */
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .spinner {
+      display: inline-block;
+      width: 12px; height: 12px;
+      border: 2px solid rgba(255,255,255,0.2);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+
+    .section-gap { height: 8px; }
+  </style>
+</head>
+<body>
+<div id="cc-root">
+  <div id="cc-titlebar">
+    <span id="cc-title">Control Center</span>
+    <div id="cc-close" onclick="closeCC()">✕</div>
+  </div>
+
+  <div id="cc-body">
+    <!-- Toggle Grid -->
+    <div class="toggle-grid">
+      <!-- WiFi -->
+      <div class="toggle-btn" id="btn-wifi" onclick="toggleWifi()">
+        <div class="status-dot" id="dot-wifi"></div>
+        <div class="toggle-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.85)" stroke-width="2" stroke-linecap="round">
+            <path d="M5 12.55a11 11 0 0114.08 0M1.42 9a16 16 0 0121.16 0M8.53 16.11a6 6 0 016.95 0M12 20h.01"/>
+          </svg>
+        </div>
+        <span class="toggle-label">Wi-Fi</span>
+      </div>
+
+      <!-- Bluetooth -->
+      <div class="toggle-btn" id="btn-bt" onclick="toggleBluetooth()">
+        <div class="status-dot" id="dot-bt"></div>
+        <div class="toggle-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.85)" stroke-width="2" stroke-linecap="round">
+            <polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/>
+          </svg>
+        </div>
+        <span class="toggle-label">Bluetooth</span>
+      </div>
+
+      <!-- Airplane -->
+      <div class="toggle-btn" id="btn-airplane" onclick="toggleAirplane()">
+        <div class="status-dot" id="dot-airplane"></div>
+        <div class="toggle-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.85)" stroke-width="2" stroke-linecap="round">
+            <path d="M17.8 19.2L16 11l3.5-3.5C21 6 21 4 19.5 2.5S18 2 16.5 3.5L13 7 4.8 5.2a1 1 0 00-.9.3l-1 1c-.3.4-.3.9.1 1.2L9 12l-4 4-1.5-.5c-.3-.1-.6 0-.8.2l-.5.5c-.3.3-.2.7.1.9l3.7 1.8 1.8 3.7c.2.3.6.4.9.1l.5-.5c.2-.2.3-.5.2-.8L9 20l4-4 4.9 5.1c.3.4.8.4 1.2.1l1-1c.2-.3.3-.7.2-1z"/>
+          </svg>
+        </div>
+        <span class="toggle-label">Airplane</span>
+      </div>
+
+      <!-- Dark Mode -->
+      <div class="toggle-btn on" id="btn-dark" onclick="toggleDarkMode()">
+        <div class="toggle-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.85)" stroke-width="2" stroke-linecap="round">
+            <path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/>
+          </svg>
+        </div>
+        <span class="toggle-label">Dark Mode</span>
+      </div>
+
+      <!-- Night Light -->
+      <div class="toggle-btn" id="btn-night" onclick="toggleNightLight()">
+        <div class="toggle-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.85)" stroke-width="2" stroke-linecap="round">
+            <circle cx="12" cy="12" r="5"/>
+            <line x1="12" y1="1" x2="12" y2="3"/>
+            <line x1="12" y1="21" x2="12" y2="23"/>
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/>
+            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
+          </svg>
+        </div>
+        <span class="toggle-label">Night Light</span>
+      </div>
+
+      <!-- Do Not Disturb -->
+      <div class="toggle-btn" id="btn-dnd" onclick="toggleDND()">
+        <div class="toggle-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.85)" stroke-width="2" stroke-linecap="round">
+            <path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 01-3.46 0"/>
+            <line x1="1" y1="1" x2="23" y2="23"/>
+          </svg>
+        </div>
+        <span class="toggle-label">DND</span>
+      </div>
+    </div>
+
+    <!-- WiFi Networks Panel -->
+    <div id="wifi-panel">
+      <div class="wifi-header">
+        <span class="wifi-header-label">Networks</span>
+        <div id="wifi-scan-btn" onclick="scanWifi()">Scan</div>
+      </div>
+      <div id="wifi-list">
+        <div style="font-size:11.5px;color:var(--text-dim);text-align:center;padding:12px 0">Click Scan to find networks</div>
+      </div>
+      <div id="wifi-pw-row">
+        <input type="password" id="wifi-pw-input" placeholder="Password (8+ characters)…" minlength="8" autocomplete="current-password">
+        <button id="wifi-pw-connect" onclick="connectWithPw()">Join</button>
+      </div>
+      <div id="wifi-status"></div>
+    </div>
+
+    <!-- Brightness Slider -->
+    <div class="slider-row">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.65)" stroke-width="2" stroke-linecap="round">
+        <circle cx="12" cy="12" r="5"/>
+        <line x1="12" y1="1" x2="12" y2="3"/>
+        <line x1="12" y1="21" x2="12" y2="23"/>
+        <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/>
+        <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
+        <line x1="1" y1="12" x2="3" y2="12"/>
+        <line x1="21" y1="12" x2="23" y2="12"/>
+        <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/>
+        <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+      </svg>
+      <div class="slider-wrap">
+        <div class="slider-track-fill" id="brightness-fill" style="width:75%"></div>
+        <input type="range" min="1" max="100" value="75" id="brightness-slider"
+          oninput="onBrightness(this.value)">
+      </div>
+      <span class="slider-val" id="brightness-val">75</span>
+    </div>
+
+    <!-- Volume Slider -->
+    <div class="slider-row">
+      <svg id="vol-icon" class="clickable" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.65)" stroke-width="2" stroke-linecap="round"
+        onclick="toggleMute()">
+        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+        <path d="M15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14"/>
+      </svg>
+      <div class="slider-wrap">
+        <div class="slider-track-fill" id="volume-fill" style="width:50%"></div>
+        <input type="range" min="0" max="150" value="50" id="volume-slider"
+          oninput="onVolume(this.value)">
+      </div>
+      <span class="slider-val" id="volume-val">50</span>
+    </div>
+    <div class="slider-row">
+      <svg id="mic-icon" class="clickable" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.65)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" onclick="toggleMicMute()" aria-label="Mute microphone">
+        <rect x="9" y="2" width="6" height="12" rx="3"/>
+        <path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/>
+      </svg>
+      <div class="slider-wrap">
+        <div class="slider-track-fill" id="mic-fill" style="width:50%"></div>
+        <input type="range" min="0" max="100" value="50" id="mic-slider" oninput="onMicVolume(this.value)" aria-label="Microphone volume">
+      </div>
+      <span class="slider-val" id="mic-val">50</span>
+    </div>
+    <div class="section-gap"></div>
+    <!-- Microphone controls -->
+
+
+    <div class="section-gap"></div>
+    <!-- Power Row -->
+    <div class="power-row">
+      <div class="power-action" onclick="powerAction('lock')">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.8)" stroke-width="2" stroke-linecap="round">
+          <rect x="3" y="11" width="18" height="11" rx="2"/>
+          <path d="M7 11V7a5 5 0 0110 0v4"/>
+        </svg>
+        <span>Lock</span>
+      </div>
+      <div class="power-action" onclick="powerAction('logout')">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.8)" stroke-width="2" stroke-linecap="round">
+          <path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/>
+        </svg>
+        <span>Logout</span>
+      </div>
+      <div class="power-action" onclick="powerAction('sleep')">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.8)" stroke-width="2" stroke-linecap="round">
+          <path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/>
+        </svg>
+        <span>Sleep</span>
+      </div>
+      <div class="power-action" onclick="powerAction('restart')">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.8)" stroke-width="2" stroke-linecap="round">
+          <polyline points="1 4 1 10 7 10"/>
+          <path d="M3.51 15a9 9 0 1 0 .49-4"/>
+        </svg>
+        <span>Restart</span>
+      </div>
+      <div class="power-action danger" onclick="powerAction('shutdown')">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ff7070" stroke-width="2" stroke-linecap="round">
+          <path d="M18.36 6.64a9 9 0 1 1-12.73 0M12 2v10"/>
+        </svg>
+        <span style="color:#ff7070">Shut Down</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  'use strict';
+  const { exec, spawn } = require('child_process');
+  const TASKBAR_THEME_STORAGE_KEY = 'elveTaskbarTheme';
+
+  function normalizeHexColor(color, fallback) {
+    if (typeof color !== 'string') return fallback;
+    const trimmed = color.trim();
+    if (/^#[0-9a-f]{6}$/i.test(trimmed)) return trimmed.toLowerCase();
+    if (/^#[0-9a-f]{3}$/i.test(trimmed)) {
+      return '#' + trimmed.slice(1).split('').map((part) => part + part).join('').toLowerCase();
+    }
+    return fallback;
+  }
+
+  function clamp(value, min, max) {
+    return Math.min(Math.max(value, min), max);
+  }
+
+  function hexToRgba(hex, alpha) {
+    const normalized = normalizeHexColor(hex, '#000000');
+    const safeAlpha = clamp(Number(alpha), 0, 1);
+    const r = parseInt(normalized.slice(1, 3), 16);
+    const g = parseInt(normalized.slice(3, 5), 16);
+    const b = parseInt(normalized.slice(5, 7), 16);
+    return `rgba(${r}, ${g}, ${b}, ${safeAlpha})`;
+  }
+
+  function applyElveTheme(theme = {}) {
+    const surface = normalizeHexColor(theme.surfaceColor, '#050505');
+    const accent = normalizeHexColor(theme.accentColor, '#b0b0b0');
+    const baseAlpha = clamp(Number(theme.surfaceAlpha ?? 0.35), 0, 0.99);
+    const panelAlpha = clamp(baseAlpha + 0.34, 0.70, 0.96);
+    document.documentElement.style.setProperty('--bg', hexToRgba(surface, panelAlpha));
+    document.documentElement.style.setProperty('--card', hexToRgba(accent, 0.14));
+    document.documentElement.style.setProperty('--card-hover', hexToRgba(accent, 0.22));
+    document.documentElement.style.setProperty('--card-active', hexToRgba(accent, 0.26));
+    document.documentElement.style.setProperty('--border', hexToRgba(accent, 0.14));
+    document.documentElement.style.setProperty('--accent', accent);
+    document.documentElement.style.setProperty('--accent2', hexToRgba(accent, 0.66));
+  }
+
+  function loadTaskbarTheme() {
+    try {
+      return JSON.parse(localStorage.getItem(TASKBAR_THEME_STORAGE_KEY) || '{}');
+    } catch (error) {
+      return {};
+    }
+  }
+
+  window.applyElveTheme = applyElveTheme;
+  applyElveTheme(loadTaskbarTheme());
+  window.addEventListener('storage', (event) => {
+    if (event.key === TASKBAR_THEME_STORAGE_KEY) {
+      applyElveTheme(loadTaskbarTheme());
+    }
+  });
+  const fs = require('fs');
+  const os = require('os');
+
+  function postToHost(payload) {
+    const targets = [];
+    if (window.parent && window.parent !== window) targets.push(window.parent);
+    if (window.top && window.top !== window) targets.push(window.top);
+    for (const target of targets) {
+      try {
+        target.postMessage(payload, '*');
+        return true;
+      } catch (error) {}
+    }
+    return false;
+  }
+
+  function requestEmbeddedResize() {
+    const titlebar = document.getElementById('cc-titlebar');
+    const body = document.getElementById('cc-body');
+    if (!titlebar || !body) return;
+
+    const availableHeight = Math.max(470, (window.screen?.availHeight || 900) - 24);
+    const desiredHeight = Math.max(470, Math.min(availableHeight, titlebar.offsetHeight + body.scrollHeight + 16));
+    postToHost({
+      action: 'resizeEmbeddedPanel',
+      panelId: 'controlCenterID',
+      width: Math.min(380, Math.max(280, window.innerWidth - 20)),
+      height: desiredHeight
+    });
+  }
+
+  // ─── Close ───────────────────────────────────────────────────
+  function closeCC() {
+    if (!postToHost({ action: 'closePanel', panelId: 'controlCenterID' })) {
+      window.close();
+    }
+  }
+
+  // ─── Toggle state ────────────────────────────────────────────
+  const state = {
+    wifi: false, bt: false, airplane: false,
+    dark: true, night: false, dnd: false,
+    muted: false, volume: 50, micMuted: false, micVolume: 50, brightness: 75,
+    nightLightPid: null
+  };
+
+  function setToggle(id, on) {
+    const btn = document.getElementById('btn-' + id);
+    if (on) btn.classList.add('on');
+    else     btn.classList.remove('on');
+  }
+
+  function setDot(id, color) {
+    const dot = document.getElementById('dot-' + id);
+    dot.className = 'status-dot' + (color ? ' ' + color : '');
+  }
+
+  // ─── WiFi ────────────────────────────────────────────────────
+  let wifiEnabled = false;
+  let wifiInterface = '';
+  let activeSSID = '';
+  let pendingSSID = '';
+  let lastNets = [];
+  let scanning = false;
+  let openWifiListOnStatus = false;
+
+  const shq = value => `'${String(value).replace(/'/g, `'\\''`)}'`;
+
+  // Split one line of `nmcli -t` output on unescaped ':' and unescape the fields.
+  function splitTerse(line) {
+    const fields = [];
+    let current = '';
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '\\' && i + 1 < line.length) { current += line[++i]; }
+      else if (ch === ':') { fields.push(current); current = ''; }
+      else { current += ch; }
+    }
+    fields.push(current);
+    return fields;
+  }
+
+  const wifiPanelOpen = () => document.getElementById('wifi-panel').classList.contains('open');
+
+  function detectWifiInterface() {
+    exec('nmcli -t -f DEVICE,TYPE device status', (err, stdout) => {
+      const line = !err && stdout.split('\n').map(splitTerse).find(f => f[1] === 'wifi');
+      if (line) wifiInterface = line[0];
+      checkWifiStatus();
+    });
+  }
+
+  // Reads radio state and the active SSID. Called on open, on every NetworkManager
+  // event (see startWifiMonitor) and after our own connect/disconnect.
+  function checkWifiStatus() {
+    exec('nmcli radio wifi', (err, stdout) => {
+      if (err) return;
+      wifiEnabled = stdout.trim() === 'enabled';
+      setToggle('wifi', wifiEnabled);
+      if (!wifiEnabled) {
+        activeSSID = '';
+        setDot('wifi', '');
+        if (wifiPanelOpen()) document.getElementById('wifi-panel').classList.remove('open');
+        requestEmbeddedResize();
+        return;
+      }
+      if (openWifiListOnStatus) {
+        openWifiListOnStatus = false;
+        document.getElementById('wifi-panel').classList.add('open');
+        requestEmbeddedResize();
+        scanWifi();
+      }
+      exec('nmcli -t -f IN-USE,SSID device wifi list --rescan no', (e2, out2) => {
+        const active = !e2 && out2.split('\n').map(splitTerse).find(f => f[0] === '*');
+        const previous = activeSSID;
+        activeSSID = active ? active[1] : '';
+        setDot('wifi', activeSSID ? 'green' : 'yellow');
+        if (previous !== activeSSID && lastNets.length) renderWifiList();
+      });
+    });
+  }
+
+  // NetworkManager can reconnect by itself (radio toggled elsewhere, resume, roaming).
+  // `nmcli monitor` prints an event line for each change, so the panel never goes stale.
+  let wifiMonitor = null;
+  let wifiMonitorTimer = null;
+  function startWifiMonitor() {
+    if (wifiMonitor) return;
+    try {
+      wifiMonitor = spawn('nmcli', ['monitor'], { stdio: ['ignore', 'pipe', 'ignore'] });
+      wifiMonitor.stdout.on('data', () => {
+        clearTimeout(wifiMonitorTimer);
+        wifiMonitorTimer = setTimeout(checkWifiStatus, 400);
+      });
+      const restart = () => { wifiMonitor = null; setTimeout(startWifiMonitor, 5000); };
+      wifiMonitor.on('exit', restart);
+      wifiMonitor.on('error', restart);
+    } catch (_) { wifiMonitor = null; }
+  }
+
+  function toggleWifi() { wifiEnabled ? disableWifi() : enableWifi(); }
+
+  function enableWifi() {
+    exec('nmcli radio wifi on', (err) => {
+      if (err) return;
+      wifiEnabled = true;
+      setToggle('wifi', true);
+      setDot('wifi', 'yellow');
+      document.getElementById('wifi-panel').classList.add('open');
+      requestEmbeddedResize();
+      setTimeout(scanWifi, 800);
+    });
+  }
+
+  function disableWifi() {
+    exec('nmcli radio wifi off', (err) => {
+      if (err) return;
+      wifiEnabled = false;
+      activeSSID = '';
+      lastNets = [];
+      setToggle('wifi', false);
+      setDot('wifi', '');
+      document.getElementById('wifi-panel').classList.remove('open');
+      document.getElementById('wifi-pw-row').classList.remove('show');
+      requestEmbeddedResize();
+    });
+  }
+
+  function readWifiList(callback) {
+    exec('nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no', (err, stdout) => {
+      if (err) return callback(err);
+      const best = new Map();
+      stdout.split('\n').filter(Boolean).map(splitTerse).forEach(([inUse, ssid, signal, security]) => {
+        if (!ssid) return;
+        const net = { ssid, signal: parseInt(signal, 10) || 0, secured: !!security && security !== '--', inUse: inUse === '*' };
+        const old = best.get(ssid);
+        if (!old || net.inUse || (!old.inUse && net.signal > old.signal)) best.set(ssid, net);
+      });
+      lastNets = [...best.values()].sort((a, b) => b.signal - a.signal);
+      const active = lastNets.find(n => n.inUse);
+      if (active) activeSSID = active.ssid;
+      callback(null);
+    });
+  }
+
+  function scanWifi() {
+    if (scanning) return;
+    scanning = true;
+    const list = document.getElementById('wifi-list');
+    const btn = document.getElementById('wifi-scan-btn');
+    if (!lastNets.length) {
+      list.innerHTML = '<div style="display:flex;align-items:center;gap:8px;justify-content:center;padding:12px 0;color:var(--text-dim);font-size:11.5px"><span class="spinner"></span> Scanning…</div>';
+    }
+    btn.textContent = 'Scanning…';
+    exec('nmcli device wifi rescan', () => {
+      setTimeout(() => {
+        readWifiList((err) => {
+          scanning = false;
+          btn.textContent = 'Scan';
+          if (err) {
+            list.innerHTML = '<div style="font-size:11.5px;color:var(--text-dim);padding:8px">Could not scan. Enable Wi-Fi.</div>';
+            return;
+          }
+          renderWifiList();
+        });
+      }, 1500);
+    });
+  }
+
+  function renderWifiList() {
+    const list = document.getElementById('wifi-list');
+    if (!lastNets.length) {
+      list.innerHTML = '<div style="font-size:11.5px;color:var(--text-dim);text-align:center;padding:12px 0">No networks found</div>';
+      requestEmbeddedResize();
+      return;
+    }
+    list.innerHTML = '';
+    lastNets.forEach(net => {
+      const isConn = net.ssid === activeSSID;
+      const row = document.createElement('div');
+      row.className = 'wifi-net' + (isConn ? ' connected' : '');
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'wifi-name';
+      nameEl.textContent = net.ssid;
+      const sigEl = document.createElement('span');
+      sigEl.className = 'wifi-signal';
+      sigEl.textContent = net.signal + '%';
+      const lockEl = document.createElement('span');
+      lockEl.className = 'wifi-lock';
+      lockEl.textContent = net.secured ? '🔒' : '';
+
+      if (isConn) {
+        const dot = document.createElement('div');
+        dot.className = 'wifi-conn-dot';
+        row.append(dot, nameEl, sigEl, lockEl);
+      } else {
+        row.append(nameEl, sigEl, lockEl);
+      }
+
+      // Click: options for exactly this network (Connect / Disconnect and Forget).
+      // Wi-Fi itself stays on.
+      row.onclick = () => {
+        const open = row.nextElementSibling && row.nextElementSibling.classList.contains('wifi-actions');
+        if (open) closeWifiActions(); else showWifiActions(row, net, isConn);
+      };
+      list.appendChild(row);
+    });
+    requestEmbeddedResize();
+  }
+
+  function closeWifiActions() {
+    document.querySelectorAll('.wifi-actions').forEach(el => el.remove());
+    requestEmbeddedResize();
+  }
+
+  function showWifiActions(row, net, isConn) {
+    closeWifiActions();
+    const bar = document.createElement('div');
+    bar.className = 'wifi-actions';
+    if (!isConn) {
+      const connect = document.createElement('button');
+      connect.textContent = 'Connect';
+      connect.onclick = (e) => { e.stopPropagation(); closeWifiActions(); selectNetwork(net); };
+      bar.appendChild(connect);
+    }
+    if (isConn) {
+      const disconnect = document.createElement('button');
+      disconnect.textContent = 'Disconnect';
+      disconnect.onclick = (e) => { e.stopPropagation(); closeWifiActions(); disconnectNetwork(net.ssid); };
+      bar.appendChild(disconnect);
+    }
+    const forget = document.createElement('button');
+    forget.textContent = 'Forget';
+    forget.title = 'Delete the saved profile for this network';
+    forget.onclick = (e) => { e.stopPropagation(); closeWifiActions(); forgetNetwork(net.ssid, isConn); };
+    bar.appendChild(forget);
+    row.after(bar);
+    requestEmbeddedResize();
+  }
+
+  // Disconnects only the active connection. The radio stays on, and autoconnect is switched
+  // off for that profile, because NetworkManager would otherwise rejoin it straight away.
+  // Picking the network again turns autoconnect back on (see connectDone).
+  function disconnectNetwork(ssid) {
+    const status = document.getElementById('wifi-status');
+    status.innerHTML = '<span class="spinner"></span> Disconnecting from "' + ssid + '"…';
+    exec('nmcli -t -f UUID,TYPE,DEVICE connection show --active', (err, out) => {
+      const active = !err && out.split('\n').map(splitTerse)
+        .find(f => /wireless/.test(f[1] || '') && (!wifiInterface || f[2] === wifiInterface));
+      if (!active) { status.textContent = 'Not connected'; return checkWifiStatus(); }
+      const uuid = active[0];
+      exec(`nmcli connection modify uuid ${shq(uuid)} connection.autoconnect no`, () => {
+        exec(`nmcli connection down uuid ${shq(uuid)}`, (e2, so, se) => {
+          status.textContent = e2 ? '✕ ' + String(se || e2.message).trim().split('\n').pop() : 'Disconnected from "' + ssid + '"';
+          if (!e2) { activeSSID = ''; setDot('wifi', 'yellow'); if (lastNets.length) renderWifiList(); }
+          setTimeout(checkWifiStatus, 600);
+        });
+      });
+    });
+  }
+
+  function forgetNetwork(ssid, wasActive) {
+    const status = document.getElementById('wifi-status');
+    exec(`nmcli connection delete id ${shq(ssid)}`, (err, so, se) => {
+      status.textContent = err ? 'No saved profile for "' + ssid + '"' : 'Forgot "' + ssid + '"';
+      if (!err && wasActive) { activeSSID = ''; if (lastNets.length) renderWifiList(); }
+      setTimeout(checkWifiStatus, 600);
+    });
+  }
+
+  // Known networks join with their saved profile; only ask for a password if that fails.
+  function selectNetwork(net) {
+    pendingSSID = net.ssid;
+    document.getElementById('wifi-pw-row').classList.remove('show');
+    if (!net.secured) return connectWifi(net.ssid, '');
+    const status = document.getElementById('wifi-status');
+    status.innerHTML = '<span class="spinner"></span> Connecting to "' + net.ssid + '"…';
+    exec(`nmcli --wait 15 connection up id ${shq(net.ssid)}`, (err) => {
+      if (!err) return connectDone(net.ssid, null);
+      showPasswordPrompt(net.ssid);
+    });
+  }
+
+  function showPasswordPrompt(ssid) {
+    const input = document.getElementById('wifi-pw-input');
+    document.getElementById('wifi-pw-row').classList.add('show');
+    input.value = '';
+    document.getElementById('wifi-status').textContent = 'Enter password for "' + ssid + '"';
+    requestEmbeddedResize();
+    // The shell window must own the keyboard before typing into a field works.
+    if (typeof window.requestShellFocus === 'function') window.requestShellFocus(input);
+    else input.focus();
+  }
+
+  function connectWithPw() {
+    const input = document.getElementById('wifi-pw-input');
+    if (input.value.length < 8) {
+      document.getElementById('wifi-status').textContent = 'Password must be at least 8 characters.';
+      input.focus();
+      return;
+    }
+    connectWifi(pendingSSID, input.value);
+  }
+
+  document.getElementById('wifi-pw-input').addEventListener('keydown', e => {
+    if (e.key === 'Enter') connectWithPw();
+  });
+
+  function connectDone(ssid, error) {
+    const status = document.getElementById('wifi-status');
+    if (!error) {
+      status.textContent = '✓ Connected to "' + ssid + '"';
+      document.getElementById('wifi-pw-row').classList.remove('show');
+      activeSSID = ssid;
+      setDot('wifi', 'green');
+      // A manual disconnect turns autoconnect off; joining again turns it back on.
+      exec(`nmcli connection modify id ${shq(ssid)} connection.autoconnect yes`, () => {});
+      if (lastNets.length) renderWifiList();
+      requestEmbeddedResize();
+      setTimeout(checkWifiStatus, 800);
+    } else {
+      setDot('wifi', activeSSID ? 'green' : 'red');
+      status.textContent = '✕ ' + error;
+    }
+  }
+
+  function connectWifi(ssid, password) {
+    const status = document.getElementById('wifi-status');
+    status.innerHTML = '<span class="spinner"></span> Connecting to "' + ssid + '"…';
+    setDot('wifi', 'yellow');
+
+    const iface = wifiInterface ? ` ifname ${shq(wifiInterface)}` : '';
+    const connect = () => exec(
+      `nmcli --wait 30 device wifi connect ${shq(ssid)}${password ? ` password ${shq(password)}` : ''}${iface}`,
+      (err, stdout, stderr) => {
+        if (!err) return connectDone(ssid, null);
+        const text = String(stderr || err.message).trim();
+        const wrongPw = /secrets were required|password|802-1x|no suitable|Connection activation failed/i.test(text);
+        connectDone(ssid, wrongPw && password ? 'Wrong password or the network refused the connection' : text.split('\n').pop());
+      });
+
+    // A saved profile with an old password silently wins over the new one, so with
+    // an explicit password the stale profile is removed first.
+    if (password) exec(`nmcli connection delete id ${shq(ssid)}`, connect);
+    else connect();
+  }
+
+  // ─── Bluetooth ───────────────────────────────────────────────
+  function checkBluetoothStatus() {
+    exec('bluetoothctl show | grep "Powered: yes"', (err, stdout) => {
+      state.bt = !err && stdout.trim().length > 0;
+      setToggle('bt', state.bt);
+      setDot('bt', state.bt ? 'green' : '');
+    });
+  }
+
+  function toggleBluetooth() {
+    const cmd = state.bt ? 'bluetoothctl power off' : 'bluetoothctl power on';
+    setDot('bt', 'yellow');
+    
+    exec(cmd, (err) => {
+      if (!err) {
+        state.bt = !state.bt;
+        setToggle('bt', state.bt);
+        setDot('bt', state.bt ? 'green' : '');
+      } else {
+        setDot('bt', 'red');
+      }
+    });
+  }
+
+  // ─── Airplane ────────────────────────────────────────────────
+  function toggleAirplane() {
+    state.airplane = !state.airplane;
+    setToggle('airplane', state.airplane);
+    setDot('airplane', state.airplane ? 'yellow' : '');
+    
+    if (state.airplane) {
+      exec('nmcli radio all off', () => {
+        setDot('airplane', 'red');
+      });
+    } else {
+      exec('nmcli radio all on', () => {
+        setDot('airplane', '');
+        setTimeout(detectWifiInterface, 500);
+      });
+    }
+  }
+
+  // ─── Dark Mode ───────────────────────────────────────────────
+  function toggleDarkMode() {
+    state.dark = !state.dark;
+    setToggle('dark', state.dark);
+    // GTK theme switching (if using GNOME/GTK)
+    const theme = state.dark ? 'Adwaita-dark' : 'Adwaita';
+    exec(`gsettings set org.gnome.desktop.interface gtk-theme "${theme}"`, () => {});
+    postToHost({ action: 'setTaskbarDarkMode', dark: state.dark });
+  }
+
+  // ─── Night Light ─────────────────────────────────────────────
+  function toggleNightLight() {
+    state.night = !state.night;
+    setToggle('night', state.night);
+    
+    // The taskbar is an always-on-top full-screen NW.js surface. A CSS overlay
+    // there gives the same tint to every monitor without compositor-specific
+    // colour-management helpers.
+    postToHost({ action: 'setNightLightOverlay', enabled: state.night });
+  }
+
+  // ─── DND ─────────────────────────────────────────────────────
+  function toggleDND() {
+    state.dnd = !state.dnd;
+    setToggle('dnd', state.dnd);
+    postToHost({ action: 'setDnd', enabled: state.dnd });
+  }
+
+  // ─── Brightness ──────────────────────────────────────────────
+  // Real backlight only (brightnessctl, light, xbacklight, sysfs). A machine without a
+  // controllable backlight (external monitor) gets a disabled slider.
+  let brightnessMode = 'unknown';   // 'hw' | 'none'
+  let brightnessSetTimer = null;
+
+  function setBrightnessAvailable(available) {
+    const slider = document.getElementById('brightness-slider');
+    slider.disabled = !available;
+    const row = slider.closest('.slider-row');
+    if (row) {
+      row.style.opacity = available ? '' : '0.4';
+      row.title = available ? '' : 'No controllable backlight found';
+    }
+  }
+
+  function showBrightness(percent) {
+    const value = Math.max(1, Math.min(100, Math.round(percent)));
+    state.brightness = value;
+    brightnessMode = 'hw';
+    setBrightnessAvailable(true);
+    document.getElementById('brightness-slider').value = value;
+    document.getElementById('brightness-val').textContent = value;
+    updateSliderFill('brightness-slider', 'brightness-fill', value);
+  }
+
+  function detectBrightnessDevice() {
+    exec('brightnessctl -m', (err, stdout) => {
+      // Machine format: device,class,current,percent%,max: take the percent field,
+      // not the raw current value.
+      const match = !err && /,(\d+)%,/.exec(stdout);
+      if (match) return showBrightness(parseInt(match[1], 10));
+      exec('light -G', (e2, out2) => {
+        if (!e2 && !isNaN(parseFloat(out2))) return showBrightness(parseFloat(out2));
+        exec('xbacklight -get', (e3, out3) => {
+          if (!e3 && !isNaN(parseFloat(out3))) return showBrightness(parseFloat(out3));
+          try {
+            const base = '/sys/class/backlight';
+            const dev = fs.readdirSync(base)[0];
+            const cur = Number(fs.readFileSync(`${base}/${dev}/brightness`, 'utf8'));
+            const max = Number(fs.readFileSync(`${base}/${dev}/max_brightness`, 'utf8'));
+            if (dev && max > 0) return showBrightness(cur / max * 100);
+          } catch (_) {}
+          brightnessMode = 'none';
+          setBrightnessAvailable(false);
+        });
+      });
+    });
+  }
+
+  function onBrightness(val) {
+    if (brightnessMode === 'none') return;
+    const value = Math.max(1, Math.min(100, Number(val)));
+    document.getElementById('brightness-val').textContent = Math.round(value);
+    updateSliderFill('brightness-slider', 'brightness-fill', value);
+    state.brightness = value;
+    // The slider fires continuously; coalesce into one command every 80 ms, and read the
+    // value the hardware actually accepted (it rounds to its own steps).
+    clearTimeout(brightnessSetTimer);
+    brightnessSetTimer = setTimeout(() => {
+      const wanted = Math.round(value);
+      exec(`brightnessctl -m set ${wanted}% || light -S ${wanted} || xbacklight -set ${wanted}`, (err, stdout) => {
+        if (err) { console.warn('[CC] Setting brightness failed:', err.message); return; }
+        const actual = /,(\d+)%,/.exec(stdout);
+        if (actual && !brightnessDragging) showBrightness(parseInt(actual[1], 10));
+      });
+    }, 80);
+  }
+
+  let brightnessDragging = false;
+  const brightnessSlider = document.getElementById('brightness-slider');
+  brightnessSlider.addEventListener('pointerdown', () => { brightnessDragging = true; });
+  window.addEventListener('pointerup', () => {
+    if (!brightnessDragging) return;
+    brightnessDragging = false;
+    // After release, show the real hardware value.
+    setTimeout(() => { if (brightnessMode === 'hw') detectBrightnessDevice(); }, 200);
+  });
+
+  // ─── Volume ──────────────────────────────────────────────────
+  function updateVolumeFromSystem() {
+    // wpctl (PipeWire) first, pactl as fallback: if pipewire-pulse is down, pactl fails
+    // but wpctl still works.
+    exec('wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null || pactl get-sink-volume @DEFAULT_SINK@', (err, stdout) => {
+      if (err) { console.warn('[CC] reading volume failed:', err.message); return; }
+      const percent = (stdout.match(/(\d+(?:\.\d+)?)%/) || [])[1];
+      const decimal = (stdout.match(/Volume:\s*(\d+(?:\.\d+)?)/) || [])[1];
+      const value = percent ? Number(percent) : (decimal ? Number(decimal) * 100 : null);
+      if (value !== null && Number.isFinite(value)) {
+        state.volume = Math.round(value);
+        document.getElementById('volume-slider').value = state.volume;
+        document.getElementById('volume-val').textContent = state.volume;
+        updateSliderFill('volume-slider', 'volume-fill', state.volume);
+      }
+      if (/\[MUTED\]/i.test(stdout)) state.muted = true;
+      else if (/Volume:/.test(stdout)) state.muted = false;
+      updateVolIcon(state.muted ? 0 : state.volume);
+      if (!/Volume:/.test(stdout)) {
+        // pactl output has no mute flag: ask separately
+        exec('pactl get-sink-mute @DEFAULT_SINK@', (e2, out2) => {
+          if (!e2) { state.muted = out2.trim().includes('yes'); updateVolIcon(state.muted ? 0 : state.volume); }
+        });
+      }
+    });
+  }
+// ─── Microphone ─────────────────────────────────────────────
+  function updateMicFromSystem() {
+    exec('wpctl get-volume @DEFAULT_AUDIO_SOURCE@ 2>/dev/null || pactl get-source-volume @DEFAULT_SOURCE@', (err, stdout) => {
+      if (err) return;
+      const percent = (stdout.match(/(\d+(?:\.\d+)?)%/) || [])[1];
+      const decimal = (stdout.match(/Volume:\s*(0?\.\d+)/) || [])[1];
+      const value = percent ? Number(percent) : (decimal ? Number(decimal) * 100 : null);
+      if (value === null || !Number.isFinite(value)) return;
+      state.micVolume = Math.max(0, Math.min(100, Math.round(value)));
+      document.getElementById('mic-slider').value = state.micVolume;
+      document.getElementById('mic-val').textContent = state.micVolume;
+      updateSliderFill('mic-slider', 'mic-fill', state.micVolume);
+    });
+    exec('wpctl get-volume @DEFAULT_AUDIO_SOURCE@ 2>/dev/null || pactl get-source-mute @DEFAULT_SOURCE@', (err, stdout) => {
+      if (!err) {
+        state.micMuted = /\[MUTED\]|yes/i.test(stdout);
+        updateMicIcon(state.micMuted);
+      }
+    });
+  }
+
+  function onMicVolume(value) {
+    state.micVolume = Math.max(0, Math.min(100, Number(value)));
+    document.getElementById('mic-val').textContent = state.micVolume;
+    updateSliderFill('mic-slider', 'mic-fill', state.micVolume);
+    exec(`wpctl set-volume @DEFAULT_AUDIO_SOURCE@ ${state.micVolume}% 2>/dev/null || pactl set-source-volume @DEFAULT_SOURCE@ ${state.micVolume}%`, () => {});
+  }
+
+  function toggleMicMute() {
+    exec('wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle 2>/dev/null || pactl set-source-mute @DEFAULT_SOURCE@ toggle', () => {
+      state.micMuted = !state.micMuted;
+      updateMicIcon(state.micMuted);
+    });
+  }
+
+  function updateMicIcon(muted) {
+    const icon = document.getElementById('mic-icon');
+    if (!icon) return;
+    icon.innerHTML = muted
+      ? '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8M3 3l18 18"/>'
+      : '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/>';
+  }
+
+
+  function onVolume(val) {
+    state.volume = parseInt(val);
+    document.getElementById('volume-val').textContent = val;
+    updateSliderFill('volume-slider', 'volume-fill', val);
+    updateVolIcon(val);
+    exec(`wpctl set-volume @DEFAULT_AUDIO_SINK@ ${val}% 2>/dev/null || pactl set-sink-volume @DEFAULT_SINK@ ${val}%`, (err) => { if (err) console.warn('[CC] setting volume failed:', err.message); });
+  }
+
+  function toggleMute() {
+    state.muted = !state.muted;
+    exec(`wpctl set-mute @DEFAULT_AUDIO_SINK@ ${state.muted ? '1' : '0'} 2>/dev/null || pactl set-sink-mute @DEFAULT_SINK@ ${state.muted ? '1' : '0'}`, () => {
+      updateVolIcon(state.muted ? 0 : state.volume);
+    });
+  }
+
+  function updateVolIcon(val) {
+    const icon = document.getElementById('vol-icon');
+    const v = parseInt(val);
+    if (v === 0 || state.muted) {
+      icon.innerHTML = `<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+        <line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>`;
+    } else if (v < 40) {
+      icon.innerHTML = `<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+        <path d="M15.54 8.46a5 5 0 010 7.07"/>`;
+    } else {
+      icon.innerHTML = `<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+        <path d="M15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14"/>`;
+    }
+  }
+
+  function updateSliderFill(sliderId, fillId, val) {
+    const slider = document.getElementById(sliderId);
+    const fill   = document.getElementById(fillId);
+    const pct    = (val / slider.max) * 100;
+    fill.style.width = pct + '%';
+  }
+
+  // ─── Power Actions ───────────────────────────────────────────
+  function powerAction(action) {
+    switch (action) {
+      case 'lock':
+        exec('loginctl lock-session', (err) => {
+          if (err) exec('swaylock || i3lock || gnome-screensaver-command -l');
+        });
+        break;
+      case 'logout': {
+        // `loginctl terminate-user` kills everything of the user at once, including the display
+        // manager's session bookkeeping, which leaves a blank screen. End the compositor (and so
+        // the session) the way it expects, and only then ask logind to end this one session.
+        const compositor = (window.labwcClient && window.labwcClient.name) || '';
+        const polite = compositor === 'kwin'
+          ? 'dbus-send --session --dest=org.kde.Shutdown /Shutdown org.kde.Shutdown.logout 2>/dev/null; pkill -TERM kwin_wayland 2>/dev/null'
+          : 'labwc --exit 2>/dev/null || pkill -TERM labwc 2>/dev/null';
+        exec(`${polite}; sleep 3;
+          sid="\${XDG_SESSION_ID:-$(loginctl show-user "$(id -u)" -p Display --value 2>/dev/null)}";
+          [ -n "$sid" ] && loginctl terminate-session "$sid"`, { shell: '/bin/sh' }, () => {});
+        break;
+      }
+      case 'sleep':
+        exec('systemctl suspend');
+        break;
+      case 'restart':
+        exec('systemctl reboot');
+        break;
+      case 'shutdown':
+        exec('systemctl poweroff');
+        break;
+    }
+    closeCC();
+  }
+
+  // ─── Initialize ──────────────────────────────────────────────
+  window.addEventListener('DOMContentLoaded', () => {
+    detectWifiInterface();
+    startWifiMonitor();
+    checkBluetoothStatus();
+    detectBrightnessDevice();
+    updateVolumeFromSystem();
+    updateMicFromSystem();
+    requestEmbeddedResize();
+    setInterval(() => { updateVolumeFromSystem(); updateMicFromSystem(); }, 30000);
+  });
+
+  // Follow the content: whatever changes the height of the body (Wi-Fi list, action bar, status
+  // line, a row that appears or disappears) asks the shell for a matching panel size.
+  (function watchContentHeight() {
+    const body = document.getElementById('cc-body');
+    if (!body || typeof MutationObserver !== 'function') return;
+    let frame = 0;
+    new MutationObserver(() => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => { frame = 0; requestEmbeddedResize(); });
+    }).observe(body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden'] });
+  })();
+
+  // Called by the shell every time the panel is opened.
+  window.onPanelShow = () => {
+    openWifiListOnStatus = !wifiPanelOpen();
+    checkWifiStatus();
+    checkBluetoothStatus();
+    updateVolumeFromSystem();
+    updateMicFromSystem();
+    detectBrightnessDevice();   // pick up changes made by hardware keys or other tools
+  };
+
+
+</script>
+</body>
+</html>

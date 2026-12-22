@@ -1,0 +1,1132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>top</title>
+    <link rel="stylesheet" href="styles.css">
+      <script src="js/input-region-backend.js"></script>
+      <script src="js/dom-input-region.js"></script>
+    <style>
+        html {
+            width: 0 !important;
+            height: 0 !important;
+            overflow: visible !important;
+            background: transparent !important;
+        }
+        body {
+            background: transparent !important;
+        }
+    </style>
+</head>
+<body>
+<div id="nightLightOverlay" aria-hidden="true"></div>
+<!--    ---------Embedded panels and the sole lazy webview --------------------------- -->
+<iframe id="appMenuID" class="hide embedded-panel" tabindex="0" style="position: absolute;z-index: 10000;width: 500px;height: 600px;left:600px;bottom:94px;display: block;resize: both;overflow: auto;min-width: 500px;min-height: 600px;border-radius: 16px;border: 0;background: transparent;" src="/app-menu.html"></iframe>
+<div id="calendarID" class="hide embedded-template-panel" style="position:absolute;z-index:10000;width:340px;height:500px;left:1200px;bottom:94px;display:block;border-radius:18px;overflow:hidden;"></div>
+<div id="controlCenterID" class="hide embedded-template-panel" style="position:absolute;z-index:10000;width:380px;height:470px;bottom:75px;display:block;border-radius:18px;overflow:hidden;"></div>
+<template id="calendarTemplate" data-source="calendar/calendar.html"></template>
+<template id="controlCenterTemplate" data-source="controlCenter/controlCenter.html"></template>
+<!-- The sidebar is intentionally created only while it is open. -->
+<!--    ---------Embedded panels END-------------------------------------------------- -->
+
+<script>
+// Hydrate the three small panels into Shadow DOM mounts. They remain ordinary
+// same-document HTML; no iframe/webview process is created for them.
+(function () {
+    const fs = require('fs');
+    const path = require('path');
+    const embeddedPanels = new Map();
+    const hostWindow = window;
+    const taskbarRoot = (() => {
+        const candidates = [];
+        try {
+            if (typeof nw !== 'undefined' && nw.App && nw.App.startPath) candidates.push(nw.App.startPath);
+        } catch (_) {}
+        try {
+            if (typeof process !== 'undefined' && typeof process.cwd === 'function') {
+                const cwd = process.cwd();
+                candidates.push(cwd, path.join(cwd, 'ElveShell', 'Taskbar'), path.join(cwd, 'Taskbar'));
+            }
+        } catch (_) {}
+        return candidates.find(candidate => {
+            try { return fs.existsSync(path.join(candidate, 'calendar', 'calendar.html')); } catch (_) { return false; }
+        }) || candidates.find(Boolean) || '.';
+    })();
+
+    function panelDocument(root, shadow) {
+        return {
+            body: root,
+            documentElement: { style: root.style },
+            getElementById: id => shadow.querySelector('#' + CSS.escape(id)),
+            querySelector: selector => shadow.querySelector(selector),
+            querySelectorAll: selector => shadow.querySelectorAll(selector),
+            createElement: tag => document.createElement(tag),
+            getElementsByTagName: tag => shadow.querySelectorAll(tag),
+            addEventListener: (type, listener, options) => root.addEventListener(type, listener, options),
+            removeEventListener: (type, listener, options) => root.removeEventListener(type, listener, options)
+        };
+    }
+
+    function panelWindow(root) {
+        // Do not inherit from Window directly. Window's `parent`/`top` and
+        // other accessors reject a plain object receiver with "Illegal
+        // invocation". Delegate only missing properties through a proxy.
+        const target = Object.create(null);
+        const panel = new Proxy(target, {
+            get(object, property) {
+                if (property in object) return object[property];
+                const value = hostWindow[property];
+                return typeof value === 'function' ? value.bind(hostWindow) : value;
+            },
+            set(object, property, value) {
+                object[property] = value;
+                return true;
+            },
+            has(object, property) {
+                return property in object || property in hostWindow;
+            }
+        });
+        panel.parent = hostWindow;
+        panel.top = hostWindow;
+        panel.postMessage = (payload) => hostWindow.postMessage(payload, '*');
+        panel.addEventListener = (type, listener, options) => {
+            if (type === 'DOMContentLoaded') {
+                setTimeout(() => listener(new Event(type)), 0);
+                return;
+            }
+            hostWindow.addEventListener(type, listener, options);
+        };
+        panel.removeEventListener = (type, listener, options) => hostWindow.removeEventListener(type, listener, options);
+        panel.close = () => hostWindow.postMessage({ action: 'closePanel' }, '*');
+        panel.__root = root;
+        return panel;
+    }
+
+    function sourceParts(sourcePath) {
+        const sourceFile = path.join(taskbarRoot, sourcePath);
+        const source = fs.readFileSync(sourceFile, 'utf8');
+        const parsed = new DOMParser().parseFromString(source, 'text/html');
+        const sourceDir = path.dirname(sourceFile);
+        parsed.body.querySelectorAll('[src]').forEach(node => {
+            const value = node.getAttribute('src');
+            if (value && !/^(?:[a-z]+:|\/)/i.test(value)) {
+                node.setAttribute('src', `file://${path.resolve(sourceDir, value)}`);
+            }
+        });
+        const linkedStyles = Array.from(parsed.head.querySelectorAll('link[rel="stylesheet"]')).map(link => {
+            try { return fs.readFileSync(path.join(sourceDir, link.getAttribute('href')), 'utf8'); } catch (_) { return ''; }
+        }).filter(Boolean);
+        return {
+            body: Array.from(parsed.body.childNodes).filter(node => node.nodeName !== 'SCRIPT'),
+            styles: [...Array.from(parsed.head.querySelectorAll('style')), ...linkedStyles.map(css => {
+                const style = document.createElement('style');
+                style.textContent = css;
+                return style;
+            })],
+            scripts: Array.from(parsed.querySelectorAll('script')).map(script => {
+                const inline = script.textContent || '';
+                if (inline.trim()) return inline;
+                const scriptSrc = script.getAttribute('src');
+                if (!scriptSrc || /^(?:[a-z]+:|\/)/i.test(scriptSrc)) return '';
+                try { return fs.readFileSync(path.join(sourceDir, scriptSrc), 'utf8'); } catch (_) { return ''; }
+            }).filter(Boolean)
+        };
+    }
+
+    function mountEmbeddedPanel(panelId) {
+        if (embeddedPanels.has(panelId)) return embeddedPanels.get(panelId);
+        const root = document.getElementById(panelId);
+        const templateId = { controlCenterID: 'controlCenterTemplate', calendarID: 'calendarTemplate' }[panelId];
+        const template = templateId && document.getElementById(templateId);
+        if (!template) return null;   // not a shadow-DOM panel (the app menu is an iframe)
+        if (!root || !template) return null;
+        const sourcePath = template.dataset.source;
+        const parts = sourceParts(sourcePath);
+        let shadow = root.shadowRoot;
+        if (shadow && shadow.__elvePanelRecord) {
+            const record = shadow.__elvePanelRecord;
+            embeddedPanels.set(panelId, record);
+            return record;
+        }
+        if (!shadow) {
+            shadow = root.attachShadow({ mode: 'open' });
+        } else {
+            // A previous initialization may have failed after creating the
+            // shadow tree. Reuse the tree and discard its partial contents.
+            while (shadow.firstChild) shadow.removeChild(shadow.firstChild);
+        }
+        parts.styles.forEach(style => shadow.appendChild(style.cloneNode(true)));
+        parts.body.forEach(node => shadow.appendChild(node.cloneNode(true)));
+        const localDocument = panelDocument(root, shadow);
+        const localWindow = panelWindow(root);
+
+        const script = parts.scripts.join('\n');
+        const exported = panelId === 'controlCenterID'
+            ? ['closeCC','toggleWifi','enableWifi','disableWifi','scanWifi','connectWithPw','toggleBluetooth','toggleAirplane','toggleDarkMode','toggleNightLight','toggleDND','onBrightness','onVolume','toggleMute','onMicVolume','toggleMicMute','powerAction']
+            : [];
+        const exportCode = exported.length
+            ? `\nwindow.__elveExports = { ${exported.map(name => `${name}: typeof ${name} === 'function' ? ${name} : null`).join(', ')} };`
+            : '';
+        try {
+            new Function('document', 'window', 'require', script + exportCode)(localDocument, localWindow, require);
+            if (localWindow.__elveExports) {
+                Object.entries(localWindow.__elveExports).forEach(([name, handler]) => {
+                    if (typeof handler === 'function') hostWindow[name] = handler;
+                });
+            }
+        } catch (error) {
+            console.error(`[Shell] Failed to initialize ${panelId}:`, error);
+        }
+        const record = {
+            root, shadow, window: localWindow,
+            applyTheme: theme => {
+                localWindow.applyElveTheme?.(theme);
+                hostWindow.applyEmbeddedPanelDarkMode?.(record, hostWindow.__elvePanelDarkMode !== false);
+            }
+        };
+        shadow.__elvePanelRecord = record;
+        embeddedPanels.set(panelId, record);
+        hostWindow.__elveEmbeddedPanels = embeddedPanels;
+        hostWindow.applyEmbeddedPanelDarkMode?.(record, hostWindow.__elvePanelDarkMode !== false);
+        return record;
+    }
+
+    hostWindow.ensureEmbeddedPanel = mountEmbeddedPanel;
+    // Panels may define window.onPanelShow() to refresh their data each time they open.
+    hostWindow.notifyPanelShown = (panelId) => {
+        try { embeddedPanels.get(panelId)?.window.onPanelShow?.(); } catch (error) { console.warn('[Shell] onPanelShow failed:', error); }
+    };
+    hostWindow.applyEmbeddedPanelDarkMode = (record, dark) => {
+        if (!record?.root || !record?.shadow) return;
+        const lightVars = record.root.id === 'controlCenterID' ? {
+            '--card': 'rgba(255,255,255,.92)',
+            '--card-hover': 'rgba(0,0,0,.07)', '--card-active': 'rgba(0,0,0,.1)',
+            '--border': 'rgba(0,0,0,.13)', '--text': '#202124', '--text-dim': '#666a73'
+        } : {
+            '--white': '#202124', '--bg-second': '#555b65', '--color-txt': '#343840',
+            '--dark-text': '#202124', '--light-text': '#343840', '--light-btn': 'rgba(0,0,0,.08)',
+            '--month-base': '#f8f9fc', '--calendar-header': 'rgba(255,255,255,.96)'
+        };
+        // Same background as the taskbar, dark or light (resolved from :root --taskbar-bg).
+        record.root.style.setProperty(record.root.id === 'controlCenterID' ? '--bg' : '--bg-body', 'var(--taskbar-bg)');
+        Object.entries(lightVars).forEach(([name, value]) => {
+            if (dark) record.root.style.removeProperty(name);
+            else record.root.style.setProperty(name, value);
+        });
+        let modeStyle = record.shadow.querySelector('#elvePanelModeStyle');
+        if (!modeStyle) {
+            modeStyle = document.createElement('style');
+            modeStyle.id = 'elvePanelModeStyle';
+            record.shadow.appendChild(modeStyle);
+        }
+        modeStyle.textContent = dark ? '' : record.root.id === 'controlCenterID' ? `
+            #cc-root { color:#202124 !important; border-color:rgba(0,0,0,.14) !important; box-shadow:0 12px 36px rgba(0,0,0,.18) !important; }
+            #cc-root #cc-title, #cc-root .toggle-label, #cc-root .slider-val, #cc-root .wifi-header-label,
+            #cc-root .wifi-signal, #cc-root .wifi-lock, #cc-root #wifi-status, #cc-root .power-action span { color:#62666f !important; }
+            #cc-root .toggle-btn, #cc-root .slider-row, #cc-root .power-action { color:#202124 !important; }
+            #cc-root .toggle-btn.on .toggle-label { color:#343840 !important; }
+            #cc-root #wifi-pw-row input { color:#202124 !important; background:rgba(0,0,0,.04) !important; }
+            #cc-root svg { filter:brightness(.55) !important; }
+        ` : `
+            .calendar, .calendar-header { color:#202124 !important; }
+            .calendar-days div, .calendar-week-days div, .calendar-footer, .month-list-container { color:#343840 !important; }
+            .calendar-days div:hover, .month-list-container { background-color:rgba(0,0,0,.06) !important; }
+        `;
+    };
+})();
+</script>
+<!--    ---------Bar START(add options to change orientation in future)------------------ -->
+<div id="barResizeID"></div>
+<div id="barID" class="colorBackground">
+    <div id="trayIconsID" class="color darkMode"></div>
+    <!-- The button carries the background; only the (transparent) image is inverted. -->
+    <div class="taskbutton color" oncontextmenu="openSettings()" onclick="openControlCenter(event);"><img class="darkMode" src="/icons/toggle.png"></div>
+    <div class="taskbutton color" onclick="openSideBar()"><img class="darkMode" src="/icons/sidebar.png"></div>
+    <div class="taskbutton color" onclick="openSearch();"><img class="darkMode" src="/icons/search.png"></div>
+        <div id="barAppsID" style="display: flex;align-items: center;margin:auto;height: 100%;">
+        <div id="appMenuButtonID" data-taskbar-order-id="app-menu" class='taskbutton color darkMode' onmouseleave="" onclick="openAppMenu(event)"><img src="/icons/apps.png" class="darkMode" onclick='' style='height:100%;width:100%'></div>
+    </div>
+    <div id="barClockID" class="color darkMode" onclick="openCalendar(event)" style=""></div>
+</div>
+<!--    ---------Bar END(add options to change orientation in future)------------------ -->
+<!--    -----------------------Tray START--------------------------------------------- --> 
+<!-- <div class="appTrayContainer colorDarker">
+    <div class="appTray color"> </div>
+</div> -->
+<!--    -----------------------Tray END--------------------------------------------- --> 
+<!--    -----------------------Settings START--------------------------------------------- --> 
+<div class="xInputs" id="settingsContainerId" style="display: none; top: 10%; left: 50%; transform: translateX(-50%); color: white; font: -webkit-control; max-height: 80vh; overflow-y: auto; width: 500px;">
+    <div class="inputAddButtonId" style="flex-direction: column; padding: 20px; margin-inline: 5px; background: rgba(40, 40, 40, 0.95); border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.2);">
+        <div class="settingsRow" style="align-self: auto; font: -webkit-control; margin-bottom: 20px; font-size: 20px; font-weight: 600;">Taskbar Settings</div>
+        
+        <!-- Panel Color -->
+        <div class="settingsRow" style="margin-bottom: 15px;">
+            <span style="display: block; margin-bottom: 5px;">Panels color:</span>
+            <input type="color" name="" id="barColorId" oninput="updateBarColor(this.value)">
+        </div>
+        
+        <!-- Shadow -->
+        <div class="settingsRow" style="margin-bottom: 10px;">
+            <span style="display: block; margin-bottom: 5px;">Shadow color:</span>
+            <input type="color" name="" id="shadowColorId" oninput="updateShadowColor(this.value)">
+        </div>
+        
+        <!-- Shadow Size -->
+        <div class="settingsRow" style="margin-bottom: 15px;">
+            <span style="display: block; margin-bottom: 5px;">Shadow size: <span id="shadowSizeValue">4px</span></span>
+            <input type="range" min="0" max="20" step="1" value="4" id="shadowSizeId" oninput="updateShadowSize(this.value)" style="width: 100%;">
+        </div>
+        
+        <input type="button" style="width: 150px; background: rgb(255, 255, 255); margin-bottom: 20px; align-self: center; padding: 8px; border-radius: 5px; cursor: pointer;" value="Disable shadows" onclick="disableShadows()">
+        
+        <!-- Taskbar Position -->
+        <div class="settingsRow" style="margin-bottom: 15px;">
+            <span style="display: block; margin-bottom: 5px;">Taskbar position:</span>
+            <select id="barPositionId" onchange="updateBarPosition(this.value)" style="width: 100%; padding: 8px; background: rgba(255, 255, 255, 0.1); color: white; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 5px;">
+                <option value="bottom">Bottom</option>
+                <option value="top">Top</option>
+                <option value="left">Left</option>
+                <option value="right">Right</option>
+            </select>
+        </div>
+        
+        <!-- Taskbar Size (Height for horizontal, Width for vertical) -->
+        <div class="settingsRow" style="margin-bottom: 15px;">
+            <span style="display: block; margin-bottom: 5px;">Taskbar size: <span id="barSizeValue">94px</span></span>
+            <input type="range" min="40" max="150" step="2" value="94" id="barSizeId" oninput="updateBarSize(this.value)" style="width: 100%;">
+        </div>
+        
+        <!-- Bar Transparency -->
+        <div class="settingsRow" style="margin-top: 15px; margin-bottom: 5px;">
+            <span>Bar transparency:</span>
+        </div>
+        <div class="settingsRow" style="margin-bottom: 15px;">
+            <input type="range" min="0" max="0.99" step="0.01" value="0.85" id="barTransparencyId" oninput="updateBarTransparency(this.value)" style="width: 100%;">
+        </div>
+        
+        <!-- Bar Width (for horizontal bars) -->
+        <div class="settingsRow" style="margin-top: 15px; margin-bottom: 5px;">
+            <span>Bar width:</span>
+        </div>
+        <div class="settingsRow" style="margin-bottom: 15px;">
+            <input type="range" min="30" max="98" step="1" value="98" id="barWidthId" oninput="updateBarWidth(this.value)" style="width: 100%;">
+        </div>
+        
+        <!-- Bar Border Radius -->
+        <div class="settingsRow" style="margin-top: 15px; margin-bottom: 5px;">
+            <span>Bar border radius:</span>
+        </div>
+        <div class="settingsRow" style="margin-bottom: 20px;">
+            <input type="range" min="0" max="30" step="1" value="0" id="barBorderRadiusId" oninput="updateBarBorderRadius(this.value)" style="width: 100%;">
+        </div>
+        
+        <!-- Auto-hide Taskbar -->
+        <div class="settingsRow" style="margin-bottom: 20px; display: flex; align-items: center; justify-content: space-between;">
+            <span>Auto-hide taskbar icons:</span>
+            <label style="position: relative; display: inline-block; width: 46px; height: 24px; cursor: pointer;">
+                <input type="checkbox" id="autoHideToggleId" onchange="toggleAutoHide(this.checked)" style="opacity:0;width:0;height:0;position:absolute;">
+                <span id="autoHideSliderUI" style="position:absolute;top:0;left:0;right:0;bottom:0;background:rgba(255,255,255,0.2);border-radius:24px;transition:background 0.3s;border:1px solid rgba(255,255,255,0.3);">
+                    <span id="autoHideKnob" style="position:absolute;left:3px;top:3px;width:16px;height:16px;background:white;border-radius:50%;transition:transform 0.3s;display:block;"></span>
+                </span>
+            </label>
+        </div>
+
+        <div class="settingsRow" style="margin-bottom: 20px; display: flex; align-items: center; justify-content: space-between;">
+            <span>Allow taskbar resizing:</span>
+            <label style="position: relative; display: inline-block; width: 46px; height: 24px; cursor: pointer;">
+                <input type="checkbox" id="taskbarResizeToggleId" onchange="setTaskbarResizeEnabled(this.checked)" style="opacity:0;width:0;height:0;position:absolute;">
+                <span style="position:absolute;inset:0;background:rgba(255,255,255,0.2);border-radius:24px;border:1px solid rgba(255,255,255,0.3);">
+                    <span id="taskbarResizeKnob" style="position:absolute;left:3px;top:3px;width:16px;height:16px;background:white;border-radius:50%;transition:transform .2s;display:block;"></span>
+                </span>
+            </label>
+        </div>
+
+        <!-- Close Button -->
+        <input type="button" style="width: 100px; background: rgb(255, 255, 255); align-self: center; padding: 10px; border-radius: 5px; cursor: pointer; font-weight: 600;" value="Close" onclick="closeSettings()">
+    </div>
+</div>
+
+<!--    -----------------------Settings END--------------------------------------------- --> 
+<!--    -----------------------Search START--------------------------------------------- --> 
+<div id="searchOverlayID" class="searchOverlay">
+    <div id="searchBarID"><input type="text" name="" id="searchOverlayInputID" placeholder="Search or run program"></div>
+</div>  
+<!--    -----------------------Search END--------------------------------------------- --> 
+<script>
+    const os = require('node:os');
+    const { exec } = require('child_process');
+</script>
+
+
+<script>
+        const TASKBAR_THEME_STORAGE_KEY = 'elveTaskbarTheme';
+        const APP_MENU_BOUNDS_STORAGE_KEY = 'elveAppMenuBounds';
+        const DEFAULT_TASKBAR_THEME = {
+            surfaceColor: '#050505',
+            surfaceAlpha: 0.35,
+            accentColor: '#b0b0b0'
+        };
+        const DEFAULT_APP_MENU_BOUNDS = {
+            width: 600,
+            height: 560
+        };
+        let taskbarTheme = loadTaskbarTheme();
+        var win = nw.Window.get();
+        initializeShellWindow();
+        function normalizeHexColor(color, fallback) {
+            if (typeof color !== 'string') {
+                return fallback;
+            }
+            const trimmed = color.trim();
+            if (/^#[0-9a-f]{6}$/i.test(trimmed)) {
+                return trimmed.toLowerCase();
+            }
+            if (/^#[0-9a-f]{3}$/i.test(trimmed)) {
+                return '#' + trimmed.slice(1).split('').map((part) => part + part).join('').toLowerCase();
+            }
+            return fallback;
+        }
+
+        function clamp(value, min, max) {
+            return Math.min(Math.max(value, min), max);
+        }
+
+        function hexToRgba(hex, alpha) {
+            const normalized = normalizeHexColor(hex, '#000000');
+            const safeAlpha = clamp(Number(alpha), 0, 1);
+            const r = parseInt(normalized.slice(1, 3), 16);
+            const g = parseInt(normalized.slice(3, 5), 16);
+            const b = parseInt(normalized.slice(5, 7), 16);
+            return `rgba(${r}, ${g}, ${b}, ${safeAlpha})`;
+        }
+
+        function shadeHex(hex, amount) {
+            const normalized = normalizeHexColor(hex, '#000000');
+            const channel = (value) => clamp(Math.round(value + amount), 0, 255);
+            const r = channel(parseInt(normalized.slice(1, 3), 16));
+            const g = channel(parseInt(normalized.slice(3, 5), 16));
+            const b = channel(parseInt(normalized.slice(5, 7), 16));
+            return `#${[r, g, b].map((part) => part.toString(16).padStart(2, '0')).join('')}`;
+        }
+
+        function loadTaskbarTheme() {
+            try {
+                const stored = JSON.parse(localStorage.getItem(TASKBAR_THEME_STORAGE_KEY) || '{}');
+                return {
+                    surfaceColor: normalizeHexColor(stored.surfaceColor, DEFAULT_TASKBAR_THEME.surfaceColor),
+                    surfaceAlpha: clamp(Number.isFinite(stored.surfaceAlpha) ? stored.surfaceAlpha : DEFAULT_TASKBAR_THEME.surfaceAlpha, 0, 0.99),
+                    accentColor: normalizeHexColor(stored.accentColor, DEFAULT_TASKBAR_THEME.accentColor)
+                };
+            } catch (error) {
+                return { ...DEFAULT_TASKBAR_THEME };
+            }
+        }
+
+        function applyTaskbarTheme(patch = {}, options = {}) {
+            const { persist = true, broadcast = true } = options;
+            taskbarTheme = {
+                ...taskbarTheme,
+                ...patch
+            };
+            taskbarTheme.surfaceColor = normalizeHexColor(taskbarTheme.surfaceColor, DEFAULT_TASKBAR_THEME.surfaceColor);
+            taskbarTheme.accentColor = normalizeHexColor(taskbarTheme.accentColor, DEFAULT_TASKBAR_THEME.accentColor);
+            taskbarTheme.surfaceAlpha = clamp(Number(taskbarTheme.surfaceAlpha), 0, 0.99);
+
+            document.documentElement.style.setProperty('--taskbar-surface', hexToRgba(taskbarTheme.surfaceColor, taskbarTheme.surfaceAlpha));
+            document.documentElement.style.setProperty('--taskbar-surface-strong', hexToRgba(taskbarTheme.surfaceColor, clamp(taskbarTheme.surfaceAlpha + 0.22, 0, 0.99)));
+            document.documentElement.style.setProperty('--taskbar-surface-alpha', String(taskbarTheme.surfaceAlpha));
+            document.documentElement.style.setProperty('--accent2', hexToRgba(taskbarTheme.accentColor, 0.92));
+
+            const barColorInput = document.getElementById('barColorId');
+            const transparencyInput = document.getElementById('barTransparencyId');
+
+            if (barColorInput) {
+                barColorInput.value = taskbarTheme.surfaceColor;
+            }
+            if (transparencyInput) {
+                transparencyInput.value = taskbarTheme.surfaceAlpha.toFixed(2);
+            }
+
+            if (persist) {
+                localStorage.setItem(TASKBAR_THEME_STORAGE_KEY, JSON.stringify(taskbarTheme));
+            }
+
+            if (broadcast) {
+                broadcastTaskbarTheme();
+            }
+        }
+
+        function loadAppMenuBounds() {
+            try {
+                const stored = JSON.parse(localStorage.getItem(APP_MENU_BOUNDS_STORAGE_KEY) || '{}');
+                return {
+                    width: clamp(parseInt(stored.width, 10) || DEFAULT_APP_MENU_BOUNDS.width, 420, Math.max(420, window.innerWidth - 20)),
+                    height: clamp(parseInt(stored.height, 10) || DEFAULT_APP_MENU_BOUNDS.height, 420, Math.max(420, window.innerHeight - 120))
+                };
+            } catch (error) {
+                return { ...DEFAULT_APP_MENU_BOUNDS };
+            }
+        }
+
+        function saveAppMenuBounds(bounds) {
+            localStorage.setItem(APP_MENU_BOUNDS_STORAGE_KEY, JSON.stringify({
+                width: Math.round(bounds.width),
+                height: Math.round(bounds.height)
+            }));
+        }
+
+        function applyAppMenuBounds(bounds = loadAppMenuBounds()) {
+            const appMenuView = document.getElementById('appMenuID');
+            if (!appMenuView) return bounds;
+            const nextBounds = {
+                width: clamp(Math.round(bounds.width), 420, Math.max(420, window.innerWidth - 20)),
+                height: clamp(Math.round(bounds.height), 420, Math.max(420, window.innerHeight - 120))
+            };
+            appMenuView.style.width = `${nextBounds.width}px`;
+            appMenuView.style.height = `${nextBounds.height}px`;
+            return nextBounds;
+        }
+
+        function watchAppMenuResize() {
+            const appMenuView = document.getElementById('appMenuID');
+            if (!appMenuView || typeof ResizeObserver !== 'function') return;
+            let resizeSaveTimer = null;
+            const observer = new ResizeObserver((entries) => {
+                const entry = entries[0];
+                // A hidden panel reports 0x0; saving that would reset the remembered size.
+                if (!entry || appMenuView.classList.contains('hide')
+                    || entry.contentRect.width < 50 || entry.contentRect.height < 50) return;
+                const bounds = {
+                    width: entry.contentRect.width,
+                    height: entry.contentRect.height
+                };
+                clearTimeout(resizeSaveTimer);
+                resizeSaveTimer = setTimeout(() => {
+                    if (appMenuView.classList.contains('hide')) return;
+                    const applied = applyAppMenuBounds(bounds);
+                    saveAppMenuBounds(applied);
+                    // Keep the menu centered above its button once the drag is over.
+                    if (!appMenuView._isBeingResized?.()) window.Panels?.reposition('appMenuID');
+                }, 120);
+            });
+            observer.observe(appMenuView);
+
+            // Native iframe resize can move the pointer outside the iframe.
+            // Keep the panel open while that gesture is in progress.
+            let resizing = false;
+            appMenuView.addEventListener('mousedown', () => { resizing = true; }, true);
+            document.addEventListener('mousedown', (event) => {
+                if (event.target === appMenuView) resizing = true;
+            }, true);
+            window.addEventListener('mouseup', () => {
+                if (resizing) setTimeout(() => {
+                    resizing = false;
+                    if (!appMenuView.classList.contains('hide')) {
+                        saveAppMenuBounds(applyAppMenuBounds({ width: appMenuView.offsetWidth, height: appMenuView.offsetHeight }));
+                        window.Panels?.reposition('appMenuID');
+                    }
+                }, 80);
+            }, true);
+            appMenuView._isBeingResized = () => resizing;
+        }
+
+        function broadcastTaskbarTheme() {
+            const payload = JSON.stringify(taskbarTheme);
+            document.querySelectorAll('webview').forEach((view) => {
+                if (typeof view.executeScript !== 'function') {
+                    return;
+                }
+                view.executeScript({
+                    code: `window.applyElveTheme && window.applyElveTheme(${payload});`
+                }, () => {});
+            });
+            document.querySelectorAll('iframe.embedded-panel').forEach((frame) => {
+                try {
+                    const childWindow = frame.contentWindow;
+                    if (childWindow && typeof childWindow.applyElveTheme === 'function') {
+                        childWindow.applyElveTheme(taskbarTheme);
+                    }
+                } catch (error) {}
+            });
+            if (window.__elveEmbeddedPanels) {
+                window.__elveEmbeddedPanels.forEach(panel => panel.applyTheme?.(taskbarTheme));
+            }
+        }
+
+        function initializeShellWindow() {
+            if (!win) return;
+            try {
+                // Sizes the window to the primary screen now, again shortly after launch (the
+                // compositor may map it at the manifest size first) and when displays change.
+                const screenBounds = () => {
+                    try {
+                        const screens = nw.Screen.screens || [];
+                        const primary = screens.find(s => s.isBuiltIn) || screens[0];
+                        if (primary && primary.bounds && primary.bounds.width > 0) return primary.bounds;
+                    } catch (_) {}
+                    return { x: 0, y: 0, width: window.screen?.width || 1920, height: window.screen?.height || 1080 };
+                };
+                const fitToScreen = () => {
+                    const b = screenBounds();
+                    try {
+                        if (win.x !== b.x || win.y !== b.y) win.moveTo(b.x, b.y);
+                        if (win.width !== b.width || win.height !== b.height) win.resizeTo(b.width, b.height);
+                    } catch (_) {}
+                };
+                try { nw.Screen.Init(); } catch (_) {}
+                fitToScreen();
+                [250, 1000, 2500, 6000].forEach(ms => setTimeout(fitToScreen, ms));
+                try {
+                    nw.Screen.on('displayBoundsChanged', () => setTimeout(fitToScreen, 200));
+                    nw.Screen.on('displayAdded', () => setTimeout(fitToScreen, 200));
+                    nw.Screen.on('displayRemoved', () => setTimeout(fitToScreen, 200));
+                } catch (_) {}
+                win.setAlwaysOnTop(true);
+                if (typeof win.setShowInTaskbar === 'function') win.setShowInTaskbar(false);
+                win.show();
+
+                // Marking the window as a dock keeps it out of Alt+Tab, but some
+                // compositors never give a dock keyboard focus, which breaks every
+                // text field. It is therefore opt-in: set
+                //   localStorage.elveDockWindow = '1'
+                // (or ELVE_DOCK_WINDOW=1 in the environment) to enable it.
+                let useDock = process.env.ELVE_DOCK_WINDOW === '1';
+                try { useDock = useDock || localStorage.getItem('elveDockWindow') === '1'; } catch (_) {}
+                if (useDock) {
+                    setTimeout(() => require('child_process').exec(
+                        'for id in $(xdotool search --name "^top$" 2>/dev/null); do xprop -id "$id" -f _NET_WM_WINDOW_TYPE 32a -set _NET_WM_WINDOW_TYPE _NET_WM_WINDOW_TYPE_DOCK 2>/dev/null; done',
+                        () => {}
+                    ), 250);
+                }
+
+                // Re-assert top-most now and then in case the compositor re-stacks the
+                // window. Every call can disturb keyboard focus, so it is infrequent and
+                // skipped while a text field is being used.
+                setInterval(() => {
+                    const active = document.activeElement;
+                    if (active && /^(INPUT|TEXTAREA)$/.test(active.tagName)) return;
+                    if (window.Panels?.anyOpen?.()) return;
+                    try { win.setAlwaysOnTop(true); } catch (_) {}
+                }, 15000);
+            } catch (error) {
+                console.warn('[Shell] Failed to initialize shell window:', error.message);
+            }
+        }
+
+        applyTaskbarTheme(taskbarTheme, { persist: false, broadcast: false });
+        applyAppMenuBounds();
+//////////////////////////////////////// Bar clock function
+        let monthsList=["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+        function startTime() {
+            const today = new Date();
+            let month=today.getMonth();
+            let date=today.getDate();
+            let h = today.getHours();
+            let m = today.getMinutes();
+            m = checkTime(m);
+            document.getElementById('barClockID').innerHTML =  date+" "+monthsList[month]+" "+ h + ":" + m ;
+            setTimeout(startTime, 60000);
+            }
+//////////////////////////////////////// Bar clock function
+        function checkTime(i) {
+            if (i < 10) {i = "0" + i};  // add zero in front of numbers < 10
+            return i;
+            }
+////////////////////////////////////////
+        /* win.resizeTo(1920,1080); */ //Only if its FHD res screen, in final it should be fullscreen always
+        /*  win.enterKioskMode(); */
+
+        /* win.showDevTools(); */ //Won't work without NW.JS SDK downloaded seperatly and putting it in node_modules/nw
+        startTime(); //turn on the clock in bar
+        applyBarLayoutClasses();
+        // Position the resize handle correctly for the default (bottom) position
+        setTimeout(_repositionResizeHandle, 100);
+////////////////////////////////////////
+document.addEventListener('DOMContentLoaded', function () 
+        {   
+            var isResizing = false;
+            var lastY;
+            var lastX;
+            var mouseDown=false;
+            var resizableBarBorder = document.getElementById('barResizeID');
+            var resizableBar = document.getElementById('barID');
+            resizableBarBorder.addEventListener('mousedown', function (e) 
+            {
+                if (!taskbarResizeEnabled) return;
+                e.stopPropagation();
+                isResizing = true;
+                lastY = e.clientY;
+                lastX = e.clientX;
+            });
+            document.addEventListener('mousemove', function (e) 
+            {
+                if (!isResizing || !taskbarResizeEnabled) return;
+
+                if (barPosition === 'bottom') {
+                    // Handle is above the bar — dragging up increases height
+                    var deltaY = lastY - e.clientY;
+                    var newH = Math.max(20, resizableBar.offsetHeight + deltaY);
+                    resizableBar.style.height = newH + 'px';
+                    document.getElementById('barSizeId').value = newH;
+                    document.getElementById('barSizeValue').textContent = newH + 'px';
+                } else if (barPosition === 'top') {
+                    // Handle is below the bar — dragging down increases height
+                    var deltaY = e.clientY - lastY;
+                    var newH = Math.max(20, resizableBar.offsetHeight + deltaY);
+                    resizableBar.style.height = newH + 'px';
+                    document.getElementById('barSizeId').value = newH;
+                    document.getElementById('barSizeValue').textContent = newH + 'px';
+                } else if (barPosition === 'left') {
+                    // Handle is to the right of the bar — dragging right increases width
+                    var deltaX = e.clientX - lastX;
+                    var newW = Math.max(20, resizableBar.offsetWidth + deltaX);
+                    resizableBar.style.width = newW + 'px';
+                    document.getElementById('barSizeId').value = newW;
+                    document.getElementById('barSizeValue').textContent = newW + 'px';
+                } else if (barPosition === 'right') {
+                    // Handle is to the left of the bar — dragging left increases width
+                    var deltaX = lastX - e.clientX;
+                    var newW = Math.max(20, resizableBar.offsetWidth + deltaX);
+                    resizableBar.style.width = newW + 'px';
+                    document.getElementById('barSizeId').value = newW;
+                    document.getElementById('barSizeValue').textContent = newW + 'px';
+                }
+
+                lastY = e.clientY;
+                lastX = e.clientX;
+                _repositionResizeHandle();
+                if (typeof window.updateLayerShellReservation === 'function') window.updateLayerShellReservation();
+            });
+            ////////////////////////////////////////
+            document.addEventListener('mouseup', function () 
+            {
+                isResizing = false;
+                mouseDown=false;
+            });
+            const resizeToggle = document.getElementById('taskbarResizeToggleId');
+            if (resizeToggle) resizeToggle.checked = taskbarResizeEnabled;
+            setTaskbarResizeEnabled(taskbarResizeEnabled);
+        });
+            
+var sideBarOn=false;
+let sideBarElement=null;
+function createSideBarElement() {
+    const sideBar = document.createElement('webview');
+    sideBar.id = 'sideBarID';
+    sideBar.className = 'hide';
+    sideBar.setAttribute('allowtransparency', '');
+    sideBar.setAttribute('partition', 'trusted');
+    sideBar.setAttribute('allownw', '');
+    sideBar.src = '/edgy/edgy.html';
+    sideBar.style.cssText = 'position:absolute;z-index:10000;display:block;width:420px;height:calc(100% - 50px);right:2px;top:25px;background:transparent;';
+    sideBar.addEventListener('loadstop', broadcastTaskbarTheme);
+    document.body.appendChild(sideBar);
+    return sideBar;
+}
+function openSideBar()
+{
+    if (sideBarOn==false)
+    {
+        sideBarElement = createSideBarElement();
+        sideBarOn=true;
+        sideBarElement.classList.remove("hide");
+    }
+    else if (sideBarOn==true)
+    {
+        /* controlWindow.window.close(); */
+        sideBarOn=false;
+        if (sideBarElement) sideBarElement.remove();
+        sideBarElement=null;
+    }
+}
+var resizableBar = document.getElementById('barID');
+var barPosition = 'bottom';
+var barOrientation = 'horizontal'; // horizontal or vertical
+var taskbarResizeEnabled = localStorage.getItem('elveTaskbarResizeEnabled') !== 'false';
+window.taskbarResizeEnabled = taskbarResizeEnabled;
+const barAppsContainer = document.getElementById('barAppsID');
+const trayIconsContainer = document.getElementById('trayIconsID');
+const barClockElement = document.getElementById('barClockID');
+var taskbarGeometryFs = require('fs');
+var taskbarGeometryPath = require('path');
+// Shared by every NW app of the shell (each one has its own nw.App.dataPath),
+// so the desktop can read where the taskbar is.
+var taskbarGeometryDir = taskbarGeometryPath.join(require('os').homedir(), '.config', 'elve');
+var taskbarGeometryFile = taskbarGeometryPath.join(taskbarGeometryDir, 'taskbar-geometry.json');
+try { taskbarGeometryFs.mkdirSync(taskbarGeometryDir, { recursive: true }); } catch (_) {}
+var taskbarGeometryFrame = null;
+
+function publishTaskbarGeometry() {
+    if (!resizableBar) return;
+    const rect = resizableBar.getBoundingClientRect();
+    const position = String(barPosition || 'bottom');
+    const thickness = position === 'left' || position === 'right' ? rect.width : rect.height;
+    try {
+        taskbarGeometryFs.writeFileSync(taskbarGeometryFile, JSON.stringify({
+            position,
+            thickness: Math.round(thickness),
+            x: Math.round(rect.left), y: Math.round(rect.top),
+            width: Math.round(rect.width), height: Math.round(rect.height),
+            screenWidth: window.innerWidth, screenHeight: window.innerHeight,
+            updatedAt: Date.now()
+        }));
+    } catch (_) {}
+}
+
+function queueTaskbarGeometryPublish() {
+    if (taskbarGeometryFrame) cancelAnimationFrame(taskbarGeometryFrame);
+    taskbarGeometryFrame = requestAnimationFrame(() => {
+        taskbarGeometryFrame = null;
+        publishTaskbarGeometry();
+    });
+}
+
+function applyBarLayoutClasses() {
+    if (!resizableBar) return;
+    resizableBar.dataset.position = barPosition;
+    resizableBar.classList.remove('bar-top', 'bar-bottom', 'bar-left', 'bar-right', 'bar-horizontal', 'bar-vertical');
+    resizableBar.classList.add('bar-' + barPosition);
+    resizableBar.classList.add(barOrientation === 'vertical' ? 'bar-vertical' : 'bar-horizontal');
+
+    if (barAppsContainer) {
+        barAppsContainer.style.flexDirection = barOrientation === 'vertical' ? 'column' : 'row';
+        barAppsContainer.style.height = barOrientation === 'vertical' ? 'auto' : '100%';
+        barAppsContainer.style.width = barOrientation === 'vertical' ? '100%' : 'auto';
+        barAppsContainer.style.margin = barOrientation === 'vertical' ? '6px 0' : 'auto';
+    }
+
+    if (trayIconsContainer) {
+        trayIconsContainer.style.flexDirection = barOrientation === 'vertical' ? 'column' : 'row';
+        trayIconsContainer.style.width = barOrientation === 'vertical' ? '100%' : 'auto';
+        trayIconsContainer.style.height = barOrientation === 'vertical' ? 'auto' : '40%';
+    }
+
+    if (barClockElement) {
+        barClockElement.style.whiteSpace = barOrientation === 'vertical' ? 'normal' : 'nowrap';
+        barClockElement.style.textAlign = 'center';
+    }
+    queueTaskbarGeometryPublish();
+}
+
+// Publish the initial geometry after the bar element and its computed layout
+// have been initialized.
+setTimeout(publishTaskbarGeometry, 0);
+
+function updateBarColor(color) {
+    applyTaskbarTheme({ surfaceColor: color });
+}
+
+function updateShadowColor(color) {
+    const size = document.getElementById('shadowSizeId').value;
+    resizableBar.style.boxShadow = `0px 0px ${size}px 1px ${color}66`;
+}
+
+function updateShadowSize(size) {
+    document.getElementById('shadowSizeValue').textContent = size + 'px';
+    const color = document.getElementById('shadowColorId').value;
+    resizableBar.style.boxShadow = `0px 0px ${size}px 1px ${color}66`;
+}
+
+function disableShadows() {
+    resizableBar.style.boxShadow = '';
+}
+
+function updateBarPosition(position) {
+    barPosition = position;
+
+    // Full reset
+    resizableBar.style.top = '';
+    resizableBar.style.bottom = '';
+    resizableBar.style.left = '';
+    resizableBar.style.right = '';
+    resizableBar.style.width = '';
+    resizableBar.style.height = '';
+    resizableBar.style.transform = '';
+    resizableBar.style.flexDirection = '';
+    resizableBar.style.alignItems = '';
+    resizableBar.style.justifyContent = '';
+
+    const thickness = document.getElementById('barSizeId').value + 'px';
+    const widthPct  = document.getElementById('barWidthId').value;
+
+    if (position === 'bottom') {
+        barOrientation = 'horizontal';
+        resizableBar.style.bottom         = '0';
+        resizableBar.style.left           = '50%';
+        resizableBar.style.transform      = 'translateX(-50%)';
+        resizableBar.style.height         = thickness;
+        resizableBar.style.width          = widthPct + '%';
+        resizableBar.style.alignItems     = 'center';
+    } else if (position === 'top') {
+        barOrientation = 'horizontal';
+        resizableBar.style.top            = '0';
+        resizableBar.style.left           = '50%';
+        resizableBar.style.transform      = 'translateX(-50%)';
+        resizableBar.style.height         = thickness;
+        resizableBar.style.width          = widthPct + '%';
+        resizableBar.style.alignItems     = 'center';
+    } else if (position === 'left') {
+        barOrientation = 'vertical';
+        resizableBar.style.left           = '0';
+        resizableBar.style.top            = '50%';
+        resizableBar.style.transform      = 'translateY(-50%)';
+        resizableBar.style.width          = thickness;
+        resizableBar.style.height         = widthPct + '%';
+        resizableBar.style.alignItems     = 'center';
+    } else if (position === 'right') {
+        barOrientation = 'vertical';
+        resizableBar.style.right          = '0';
+        resizableBar.style.top            = '50%';
+        resizableBar.style.transform      = 'translateY(-50%)';
+        resizableBar.style.width          = thickness;
+        resizableBar.style.height         = widthPct + '%';
+        resizableBar.style.alignItems     = 'center';
+    }
+
+    applyBarLayoutClasses();
+    window.dispatchEvent(new CustomEvent('taskbarpositionchange', {
+        detail: { position: barPosition, orientation: barOrientation }
+    }));
+    // Reposition the drag-resize handle
+    _repositionResizeHandle();
+    if (typeof window.updateLayerShellReservation === 'function') window.updateLayerShellReservation();
+                queueTaskbarGeometryPublish();
+}
+
+function _repositionResizeHandle() {
+    var handle = document.getElementById('barResizeID');
+    handle.style.top    = '';
+    handle.style.bottom = '';
+    handle.style.left   = '';
+    handle.style.right  = '';
+    handle.style.width  = '';
+    handle.style.height = '';
+    handle.style.cursor = '';
+
+    if (barPosition === 'bottom') {
+        handle.style.bottom = resizableBar.offsetHeight + 'px';
+        handle.style.left   = resizableBar.offsetLeft   + 'px';
+        handle.style.width  = resizableBar.offsetWidth  + 'px';
+        handle.style.height = '6px';
+        handle.style.cursor = 'ns-resize';
+    } else if (barPosition === 'top') {
+        handle.style.top    = resizableBar.offsetHeight + 'px';
+        handle.style.left   = resizableBar.offsetLeft   + 'px';
+        handle.style.width  = resizableBar.offsetWidth  + 'px';
+        handle.style.height = '6px';
+        handle.style.cursor = 'ns-resize';
+    } else if (barPosition === 'left') {
+        handle.style.left   = resizableBar.offsetWidth  + 'px';
+        handle.style.top    = resizableBar.offsetTop    + 'px';
+        handle.style.width  = '6px';
+        handle.style.height = resizableBar.offsetHeight + 'px';
+        handle.style.cursor = 'ew-resize';
+    } else if (barPosition === 'right') {
+        handle.style.right  = resizableBar.offsetWidth  + 'px';
+        handle.style.top    = resizableBar.offsetTop    + 'px';
+        handle.style.width  = '6px';
+        handle.style.height = resizableBar.offsetHeight + 'px';
+        handle.style.cursor = 'ew-resize';
+    }
+}
+
+function updateBarSize(size) {
+    document.getElementById('barSizeValue').textContent = size + 'px';
+    // "size" is the thickness of the bar (height for horizontal, width for vertical)
+    if (barOrientation === 'horizontal') {
+        resizableBar.style.height = size + 'px';
+    } else {
+        resizableBar.style.width = size + 'px';
+    }
+    _repositionResizeHandle();
+    if (typeof window.updateLayerShellReservation === 'function') window.updateLayerShellReservation();
+    queueTaskbarGeometryPublish();
+}
+
+function updateBarTransparency(value) {
+    applyTaskbarTheme({ surfaceAlpha: Number(value) });
+}
+
+function updateBarWidth(value) {
+    // "width" slider controls the span of the bar (width for horizontal, height for vertical)
+    if (barOrientation === 'horizontal') {
+        resizableBar.style.width = value + '%';
+    } else {
+        resizableBar.style.height = value + '%';
+    }
+    _repositionResizeHandle();
+    if (typeof window.updateLayerShellReservation === 'function') window.updateLayerShellReservation();
+    queueTaskbarGeometryPublish();
+}
+
+function setTaskbarResizeEnabled(enabled) {
+    taskbarResizeEnabled = Boolean(enabled);
+    window.taskbarResizeEnabled = taskbarResizeEnabled;
+    localStorage.setItem('elveTaskbarResizeEnabled', String(taskbarResizeEnabled));
+    const handle = document.getElementById('barResizeID');
+    if (handle) {
+        handle.style.pointerEvents = taskbarResizeEnabled ? 'auto' : 'none';
+        handle.style.opacity = taskbarResizeEnabled ? '1' : '0';
+    }
+    const knob = document.getElementById('taskbarResizeKnob');
+    if (knob) knob.style.transform = taskbarResizeEnabled ? 'translateX(20px)' : 'translateX(0)';
+    if (typeof window.updateLayerShellReservation === 'function') window.updateLayerShellReservation();
+}
+
+function updateBarBorderRadius(value) {
+    resizableBar.style.borderRadius = value + 'px';
+}
+
+function closeSettings() {
+    document.getElementById('settingsContainerId').style.display = 'none';
+}
+
+// Keep existing openSettings function
+function openSettings() {
+    document.getElementById('settingsContainerId').style.display = 'flex';
+}
+
+//////////////////////////////////////// Auto-hide taskbar icons
+// The bar keeps its size and position; only its contents fade out (the clock stays)
+// until the pointer enters the bar again.
+var autoHideEnabled = false;
+var autoHideTimeout = null;
+
+function toggleAutoHide(enabled) {
+    autoHideEnabled = enabled;
+    const knob = document.getElementById('autoHideKnob');
+    const slider = document.getElementById('autoHideSliderUI');
+    if (enabled) {
+        knob.style.transform = 'translateX(22px)';
+        slider.style.background = 'rgba(59,130,246,0.7)';
+        resizableBar.addEventListener('mouseenter', autoHideExpand);
+        resizableBar.addEventListener('mouseleave', autoHideCollapse);
+        autoHideCollapse();
+    } else {
+        knob.style.transform = 'translateX(0px)';
+        slider.style.background = 'rgba(255,255,255,0.2)';
+        resizableBar.removeEventListener('mouseenter', autoHideExpand);
+        resizableBar.removeEventListener('mouseleave', autoHideCollapse);
+        autoHideExpand();
+    }
+}
+
+function autoHideCollapse() {
+    clearTimeout(autoHideTimeout);
+    autoHideTimeout = setTimeout(function() {
+        if (!autoHideEnabled) return;
+        // Stay expanded while a popup (menu, thumbnail, tray) is open.
+        if (window.Panels && window.Panels.anyOpen()) return autoHideCollapse();
+        resizableBar.classList.add('icons-hidden');
+    }, 400);
+}
+
+function autoHideExpand() {
+    clearTimeout(autoHideTimeout);
+    resizableBar.classList.remove('icons-hidden');
+}
+</script></script>
+<script src="js/Sortable.js"></script>
+<script>
+    // Sortable is initialised once by integrated-shell.js after pinned and live
+    // taskbar entries have been rendered.
+  </script>
+
+<script>
+// Click-through input region. Backend (X11 shape / Wayland relay) is chosen in
+// js/input-region-backend.js from the display platform NW.js is running on.
+let ctl;
+{
+  const regionBackend = window.ELVE_INPUT_REGION;
+  setTimeout(() => {
+    const native = regionBackend.createNative();
+    if (!native) return;
+    ctl = domRegion.start({
+      native,
+      // Keep the old DOM hit-testing path, but treat each thumbnail as one
+      // hitbox. Its preview/title children are not scanned individually.
+      selector: '*:not(.group-appThumb *):not(.appThumb *)',
+      tileSize: 12,
+      minIntervalMs: 16,
+      pixelRatio: regionBackend.pixelRatio,
+      maxRects: 800
+    });
+  }, regionBackend.startDelayMs);
+}
+</script>
+
+<script src="js/paths.js"></script>
+<script src="js/layer-shell.js"></script>
+<script src="js/shortcuts.js"></script>
+<script src="js/panels.js"></script>
+<script src="js/integrated-shell.js"></script>
+<script src="js/search-overlay.js"></script>
+<script src="js/shell-additions.js"></script>
+<script src="js/keyboard-layout.js"></script>
+
+<script>
+window.addEventListener('load', () => {
+    // Publish the taskbar's footprint whenever it changes size (drag-resize, settings, ...)
+    // so the Desktop app can follow.
+    if (typeof ResizeObserver === 'function' && resizableBar) {
+        let geometryTimer = null;
+        new ResizeObserver(() => {
+            clearTimeout(geometryTimer);
+            geometryTimer = setTimeout(queueTaskbarGeometryPublish, 120);
+        }).observe(resizableBar);
+    }
+    applyAppMenuBounds();
+    watchAppMenuResize();
+    document.querySelectorAll('webview').forEach((view) => {
+        view.addEventListener('loadstop', broadcastTaskbarTheme);
+    });
+    document.querySelectorAll('iframe.embedded-panel').forEach((frame) => {
+        frame.addEventListener('load', broadcastTaskbarTheme);
+    });
+    broadcastTaskbarTheme();
+});
+</script>
+
+<style>
+    .taskbutton.active-window {
+        border: 2px solid rgba(128,128,128,0.42) !important;
+        border-radius: 50% !important;
+        box-shadow: none !important;
+    }
+    .appThumb {
+        backdrop-filter: blur(20px);
+        -webkit-backdrop-filter: blur(20px);
+        background: #292929 !important;
+    }
+    .appThumb.hide { display: none !important; }
+
+    @keyframes thumbMarquee { 0%, 15% { transform: translateX(0); } 85%, 100% { transform: translateX(var(--shift, 0)); } }
+
+    /* Auto-hide taskbar icons: same bar, contents fade out */
+    #barID > * { transition: opacity .2s ease; }
+    #barID.icons-hidden > *:not(#barClockID) { opacity: 0; pointer-events: none; }
+
+    /* Tray overflow popup (icons hidden behind the chevron) */
+    #trayOverflowID {
+        position: fixed;
+        z-index: 100000;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        max-width: 220px;
+        padding: 8px;
+        border-radius: 12px;
+        background: rgba(28,28,32,0.96);
+        border: 1px solid rgba(255,255,255,0.14);
+        box-shadow: 0 8px 28px rgba(0,0,0,0.55);
+        backdrop-filter: blur(16px);
+    }
+    #trayOverflowID.hide { display: none; }
+    #trayOverflowID .tray-overflow-empty { color: rgba(255,255,255,0.45); font-size: 12px; padding: 4px 8px; }
+    .tray-chevron { color: rgba(0,0,0,0.8); } /* darkMode (invert) makes it white */
+    .tray-chevron svg { transition: transform .15s; pointer-events: none; }
+    .tray-chevron.open svg { transform: rotate(180deg); }
+</style>
+</body>
+</html>

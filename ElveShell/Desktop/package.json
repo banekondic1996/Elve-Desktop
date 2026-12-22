@@ -1,0 +1,30 @@
+{
+    "name": "Elve Desktop",
+    "main": "desk2.html",
+    "chromium-args": "--disable-gpu --force-cpu-draw --enable-transparent-visuals",
+    "user-agent":"Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Mobile Safari/537.36",
+    "window": {
+        "frame": false,
+        "position": "center",
+        "icon":"",
+        "transparent":false,
+        "width": 1920,
+        "height": 1080,
+        "resizable": false,
+        "always-on-top":false,
+        "fullscreen":false,
+        "as_desktop": true,
+        "show": true
+     },
+     "webview": { 
+        "partitions": [
+           {
+             "name": "trusted",
+             "accessible_resources": [
+                "<all_urls>"
+             ] 
+           }
+        ]
+      }
+     
+  }
