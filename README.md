@@ -1,5 +1,5 @@
 # <img src="elvelogo.png" height="48px" width="auto"> Elve desktop
-**Elve - Desktop enviroment** for Windows and Linux</br>
+**Elve - Desktop enviroment** for Linux, can be made for Windows using win32 api</br>
 Works with Kwin (KDE), labwc (buggy), Gnome (buggy)</br>
 Does not work well in virtual machines </br>
 It's not finished and needs a lot of work, but I used it daily now </br>
