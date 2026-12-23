@@ -1,6 +1,8 @@
 # <img src="elvelogo.png" height="48px" width="auto"> Elve desktop
-**Elve - Desktop enviroment** for Windows and Linux (NOT VIBE CODED!..Well not yet..)</br>
-Works with https://github.com/banekondic1996/glassd-compositor</br>
+**Elve - Desktop enviroment** for Windows and Linux</br>
+Works with Kwin (KDE), labwc (buggy), Gnome (buggy)</br>
+Does not work well in virtual machines </br>
+
 **Why I'm i making this?** </br>
 Well project started the day i switched to Windows 11 and it was missing small taskbar option, </br>
 then i used StartItAllBack, but Microhard decided to ban that app and many other things related to updates, </br>
@@ -10,20 +12,15 @@ Now on Linux i use KDE, it's not bad, but i believe i can make it better. <br>
 And based on what i already have it does look better.
 </br>
 
-**Important!** You have to download nw.js SDK and put it into "/node_modules/nw", otherwise app will crash trying to open dev tools
+**Important!** You have to download nw.js SDK and put it into "/node_modules/nw/nwjs" create 'nwjs' folder there, otherwise app will crash trying to open dev tools
 
-
-  Sidebar: <br>
- <br>
+  Desktop + volume OSD:
+  <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/1c966dd8-4e30-444e-93dc-1b0bb9889d51" />
   Control center:
-  ![image](https://github.com/user-attachments/assets/09bc74ed-b4af-4cf3-abcd-929e6b852991)
-  Desktop context menu:
-  ![image](https://github.com/user-attachments/assets/3bc31cf6-aebb-4436-823f-96613807c1bf)
-  Desktop selection rectangle:
-  ![image](https://github.com/user-attachments/assets/8f30f32a-460a-41b7-9875-ef83c41192f9)
-  Audio control via keyboard and calendar and file transfer window:
-  ![image](https://github.com/user-attachments/assets/3a60c4f1-282f-4d3b-acb7-fe86fdf5a91f)
-  
+  <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/6e9a7e34-7572-4967-8d5b-a0ff1ca52ba6" />
+  App menu:
+  <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/922d5a4e-dd4a-4099-b157-aa9872ff9463" />
+
 
 
 
