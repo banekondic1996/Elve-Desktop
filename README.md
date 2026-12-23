@@ -21,6 +21,11 @@ And based on what i already have it does look better.
   <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/6e9a7e34-7572-4967-8d5b-a0ff1ca52ba6" />
   App menu:
   <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/922d5a4e-dd4a-4099-b157-aa9872ff9463" />
+  Offline mode sidebar:
+  <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/60073c96-d36f-4a0b-ab29-f19d5e8350ce" />
+  Online mode sidebar:
+  <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/acb570d2-9114-4faf-ba0a-853e8db9d020" />
+
 
 
 
