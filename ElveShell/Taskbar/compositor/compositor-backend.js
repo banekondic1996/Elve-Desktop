@@ -296,6 +296,7 @@ function createX11Backend(name = 'x11', options = {}) {
 // ─── Backend selection ────────────────────────────────────────────────────────
 
 function detectBackendKind() {
+    if (process.platform === 'win32') return 'windows';
     const sessionType = String(process.env.XDG_SESSION_TYPE || '').toLowerCase();
     const hasWayland  = Boolean(process.env.WAYLAND_DISPLAY);
 
@@ -328,6 +329,7 @@ function createCompositorBackend() {
             case 'labwc':   return createLabwcBackend();
             case 'kwin':    return createKWinBackend();
             case 'mutter':  return new MutterBackend();
+            case 'windows': return new (require('../win/windows-backend'))();
             case 'wayland': return createWaylandBackend();
             default:        return createX11Backend(backendKind);
         }

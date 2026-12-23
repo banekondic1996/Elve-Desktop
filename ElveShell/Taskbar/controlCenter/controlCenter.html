@@ -493,7 +493,7 @@
 
 <script>
   'use strict';
-  const { exec, spawn } = require('child_process');
+  const { exec, spawn } = window.ELVE_WIN ? window.ELVE_WIN : require('child_process');   // Windows: translated commands
   const TASKBAR_THEME_STORAGE_KEY = 'elveTaskbarTheme';
 
   function normalizeHexColor(color, fallback) {
@@ -984,7 +984,12 @@
     setToggle('dark', state.dark);
     // GTK theme switching (if using GNOME/GTK)
     const theme = state.dark ? 'Adwaita-dark' : 'Adwaita';
-    exec(`gsettings set org.gnome.desktop.interface gtk-theme "${theme}"`, () => {});
+    // color-scheme is what GNOME 42+ (and Chromium) follow; changing gtk-theme as well makes the
+    // always-on-bottom desktop window re-layout, so only touch it outside GNOME.
+    exec(`gsettings set org.gnome.desktop.interface color-scheme "${state.dark ? 'prefer-dark' : 'default'}"`, () => {});
+    if (!/mutter|gnome/i.test(`${process.env.ELVE_COMPOSITOR || ''} ${process.env.XDG_CURRENT_DESKTOP || ''}`)) {
+      exec(`gsettings set org.gnome.desktop.interface gtk-theme "${theme}"`, () => {});
+    }
     postToHost({ action: 'setTaskbarDarkMode', dark: state.dark });
   }
 
@@ -1200,19 +1205,9 @@
           if (err) exec('swaylock || i3lock || gnome-screensaver-command -l');
         });
         break;
-      case 'logout': {
-        // `loginctl terminate-user` kills everything of the user at once, including the display
-        // manager's session bookkeeping, which leaves a blank screen. End the compositor (and so
-        // the session) the way it expects, and only then ask logind to end this one session.
-        const compositor = (window.labwcClient && window.labwcClient.name) || '';
-        const polite = compositor === 'kwin'
-          ? 'dbus-send --session --dest=org.kde.Shutdown /Shutdown org.kde.Shutdown.logout 2>/dev/null; pkill -TERM kwin_wayland 2>/dev/null'
-          : 'labwc --exit 2>/dev/null || pkill -TERM labwc 2>/dev/null';
-        exec(`${polite}; sleep 3;
-          sid="\${XDG_SESSION_ID:-$(loginctl show-user "$(id -u)" -p Display --value 2>/dev/null)}";
-          [ -n "$sid" ] && loginctl terminate-session "$sid"`, { shell: '/bin/sh' }, () => {});
+      case 'logout':
+        exec('loginctl terminate-user "$USER"', { shell: '/bin/sh' }, () => {});
         break;
-      }
       case 'sleep':
         exec('systemctl suspend');
         break;

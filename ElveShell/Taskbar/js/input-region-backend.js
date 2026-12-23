@@ -29,6 +29,12 @@
     return 'x11';
   }
 
+  // Windows: transparent NW.js windows are click-through by themselves, nothing to do.
+  if (process.platform === 'win32') {
+    window.ELVE_INPUT_REGION = { platform: 'win32', kind: 'none', pixelRatio: 1, startDelayMs: 0, createNative: () => null };
+    return;
+  }
+
   const platform = detectPlatform();
 
   // NW.js was started with WAYLAND_DISPLAY pointing at the relay. Everything the shell launches

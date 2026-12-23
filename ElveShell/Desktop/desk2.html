@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <title>Desktop</title>
+<script src="wl-color-picker.js"></script>
 <style>
 :root {
     --accent: #4a9eff;
@@ -437,22 +438,6 @@ body.launching * { cursor: progress !important; }
     <div class="ctxItem" id="menuToggleHidden" onclick="toggleShowHidden()">🫥 Show Hidden Files</div>
     <div class="ctxItem" id="menuToggleWidgets" onclick="toggleShowWidgets()">🧩 Hide Widgets</div>
     <div class="ctxItem sep"></div>
-    <div class="ctxItem" style="position:relative">📐 Taskbar Offset <span class="arr">›</span>
-        <div class="subMenu" style="min-width:220px;padding:8px 12px">
-            <div style="font-size:11px;color:rgba(255,255,255,0.4);margin-bottom:8px">Move grid away from taskbar</div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:12px">
-                <label style="color:rgba(255,255,255,0.6)">Top (px)</label>
-                <input class="txtInput" id="offTop" type="number" min="0" max="300" value="0" style="padding:3px 6px;font-size:12px" onchange="saveOffsets()">
-                <label style="color:rgba(255,255,255,0.6)">Bottom (px)</label>
-                <input class="txtInput" id="offBottom" type="number" min="0" max="300" value="0" style="padding:3px 6px;font-size:12px" onchange="saveOffsets()">
-                <label style="color:rgba(255,255,255,0.6)">Left (px)</label>
-                <input class="txtInput" id="offLeft" type="number" min="0" max="300" value="0" style="padding:3px 6px;font-size:12px" onchange="saveOffsets()">
-                <label style="color:rgba(255,255,255,0.6)">Right (px)</label>
-                <input class="txtInput" id="offRight" type="number" min="0" max="300" value="0" style="padding:3px 6px;font-size:12px" onchange="saveOffsets()">
-            </div>
-        </div>
-    </div>
-    <div class="ctxItem sep"></div>
     <div class="ctxItem" onclick="showWallpaper()">🖼️ Change Wallpaper</div>
     <div class="ctxItem" onclick="showMultiScreenSettings()">🖥️ Multi-Screen Settings</div>
     <div class="ctxItem" onclick="openWidgetSidebar()">🧩 Widgets</div>
@@ -605,19 +590,25 @@ body.launching * { cursor: progress !important; }
 'use strict';
 const fs   = require('fs');
 const path = require('path');
-const { exec, execSync, spawn } = require('child_process');
+// Windows edition: HOME does not exist there, and the Linux shell commands below are translated
+// by Taskbar/win/desktop-shim.js (xdg-open -> start, gio trash -> Recycle Bin, cp/mv/rm -> fs ...).
+const IS_WIN = process.platform === 'win32';
+if (IS_WIN && !process.env.HOME) process.env.HOME = process.env.USERPROFILE;
+const WINSHIM = IS_WIN ? require(path.join(nw.App.startPath, 'win-desktop-shim.js')) : null;
+const { spawn } = require('child_process');
+const { exec, execSync } = WINSHIM || require('child_process');
 
 // ─────────────────────────────────────────────────────────────────────
 //  CONFIG
 // ─────────────────────────────────────────────────────────────────────
-const DESKTOP   = path.join(process.env.HOME, 'Desktop');
+const DESKTOP   = IS_WIN ? WINSHIM.desktopDir() : path.join(process.env.HOME, 'Desktop');
 const DATA_FILE = path.join(nw.App.dataPath, 'deskv4.json');
 const THUMB_DIR = path.join(nw.App.dataPath, 'thumbs');
 // Written by the taskbar app; shared path because each NW app has its own dataPath.
 const TASKBAR_GEOMETRY_FILE = path.join(require('os').homedir(), '.config', 'elve', 'taskbar-geometry.json');
 const SHARED_ACCENT_FILE = path.join(process.env.HOME, '.config', 'elve', 'accent-color.json');
 const IMG_EXTS  = new Set(['.png','.jpg','.jpeg','.gif','.webp','.bmp','.svg']);
-const TRASH_PATH = path.join(process.env.HOME, '.local/share/Trash');
+const TRASH_PATH = IS_WIN ? 'shell:RecycleBinFolder' : path.join(process.env.HOME, '.local/share/Trash');
 const APPIMAGE_ICON = [
     '/usr/share/icons/breeze/64/mimetypes/application-vnd.appimage.svg',
     '/usr/share/icons/breeze-dark/64/mimetypes/application-vnd.appimage.svg',
@@ -965,6 +956,7 @@ function getThumbnail(fp, cb) {
 //  TRASH ICON
 // ─────────────────────────────────────────────────────────────────────
 function getTrashCount() {
+    if (IS_WIN) return WINSHIM.trashCount();
     try { return fs.readdirSync(path.join(TRASH_PATH,'files')).length; } catch { return 0; }
 }
 function getTrashSize() {
@@ -1030,9 +1022,10 @@ function loadDesktopIcons() {
     const entries = [];
     files.forEach(file => {
         if (!CFG.showHidden && file.startsWith('.')) return;
+        if (IS_WIN && /^(desktop\.ini|thumbs\.db)$/i.test(file)) return;
         const fp = path.join(DESKTOP,file);
         let st; try { st=fs.statSync(fp); } catch(e) { console.warn('skip',file,e.message); return; }
-        let shortcut = file.toLowerCase().endsWith('.desktop');
+        let shortcut = file.toLowerCase().endsWith('.desktop') || file.toLowerCase().endsWith('.lnk');
         try { shortcut = shortcut || fs.lstatSync(fp).isSymbolicLink(); } catch {}
         entries.push({ file, fp, st, shortcut });
     });
@@ -2628,6 +2621,12 @@ setInterval(() => refreshTaskbarGeometry(), 500);
 .todoAddInput:focus { border-color:var(--accent); }
 .todoAddBtn { background:var(--accent);border:none;border-radius:6px;color:white;font-size:14px;cursor:pointer;padding:0 9px;flex-shrink:0; }
 .customWidgetFrame { flex:1; border:none; background:transparent; min-height:0; }
+.wthDayBtn{background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.15);color:rgba(255,255,255,0.7);border-radius:6px;padding:1px 8px;cursor:pointer;font-size:11px;margin-left:2px}
+.wthDayBtn.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.wthDay{display:flex;flex-direction:column;align-items:center;gap:2px;min-width:0;font-size:11px;color:rgba(255,255,255,0.8)}
+.wthDayName{color:rgba(255,255,255,0.5);font-size:10px}
+.wthDayIcon{font-size:20px}
+.wthDayT span{color:rgba(255,255,255,0.4);margin-left:4px}
 .weatherInput {
     background:rgba(255,255,255,0.07);border:1px solid rgba(255,255,255,0.15);
     border-radius:6px;color:white;font-size:11px;padding:3px 8px;
@@ -3043,8 +3042,8 @@ function buildWidgetBody(wdata,tw,th){
         return `<div class="clockBody" style="height:${bh}px"><canvas id="clk_${id}" width="${sz}" height="${sz}"></canvas></div>`;
     }
     if(type==='digitalclock'){
-        return `<div id="dcbody_${id}" style="flex:1;display:flex;align-items:center;justify-content:center;padding:8px">
-            <div id="dclock_${id}" style="font-weight:200;color:white;font-family:monospace;letter-spacing:0.05em;text-shadow:0 0 20px rgba(var(--accent-rgb),0.8);font-size:${Math.max(14,Math.round(tw*0.18))}px">00:00:00</div>
+        return `<div id="dcbody_${id}" style="flex:1;min-height:0;min-width:0;display:flex;align-items:center;justify-content:center;padding:4px 8px;overflow:hidden">
+            <div id="dclock_${id}" style="font-weight:200;color:white;font-family:monospace;letter-spacing:0.05em;white-space:nowrap;line-height:1;text-shadow:0 0 20px rgba(var(--accent-rgb),0.8);font-size:${Math.max(12,Math.round(tw*0.12))}px">00:00:00</div>
         </div>`;
     }
     if(type==='note'){
@@ -3065,15 +3064,21 @@ function buildWidgetBody(wdata,tw,th){
     }
     if(type==='weather'){
         const city=(data&&data.city)||'';
-        return `<div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:10px;gap:5px;color:white;position:relative">
-            <div id="wthIcon_${id}" style="font-size:40px">🌤️</div>
-            <div id="wthTemp_${id}" style="font-size:28px;font-weight:200">--°</div>
-            <div id="wthDesc_${id}" style="font-size:11px;color:rgba(255,255,255,0.5)">Loading…</div>
-            <div id="wthCity_${id}" style="font-size:10px;color:rgba(255,255,255,0.35)"></div>
+        const days=(data&&data.days)||1;
+        const dayBtns=[1,3,5,7].map(n=>`<button class="wthDayBtn${n===days?' on':''}" data-days="${n}" onclick="setWeatherDays('${id}',${n});event.stopPropagation()">${n}</button>`).join('');
+        return `<div id="wthWrap_${id}" style="flex:1;min-height:0;display:flex;flex-direction:${days>1?'row':'column'};align-items:center;justify-content:${days>1?'space-around':'center'};padding:10px;gap:${days>1?'14px':'5px'};color:white;position:relative;overflow:hidden">
+            <div style="display:flex;flex-direction:column;align-items:center;gap:3px;flex:0 0 auto">
+              <div id="wthIcon_${id}" style="font-size:${days>1?34:40}px">🌤️</div>
+              <div id="wthTemp_${id}" style="font-size:${days>1?24:28}px;font-weight:200">--°</div>
+              <div id="wthDesc_${id}" style="font-size:11px;color:rgba(255,255,255,0.5)">Loading…</div>
+              <div id="wthCity_${id}" style="font-size:10px;color:rgba(255,255,255,0.35)"></div>
+            </div>
+            <div id="wthDays_${id}" style="display:${days>1?'flex':'none'};gap:6px;flex:1;min-width:0;justify-content:space-around"></div>
             <button id="wthSetBtn_${id}" style="position:absolute;top:4px;right:4px;background:rgba(255,255,255,0.08);border:none;border-radius:6px;color:rgba(255,255,255,0.5);font-size:11px;cursor:pointer;padding:2px 6px" onclick="toggleWeatherInput('${id}')">⚙</button>
-            <div id="wthInputWrap_${id}" style="display:none;width:100%;padding:0 8px;margin-top:4px">
+            <div id="wthInputWrap_${id}" style="display:none;position:absolute;left:6px;right:6px;bottom:6px;padding:8px;border-radius:10px;background:rgba(20,20,24,0.92);border:1px solid rgba(255,255,255,0.12)">
                 <input class="weatherInput" id="wthInput_${id}" value="${city}" placeholder="City (blank=auto-detect)"
                     onkeydown="if(event.key==='Enter'){setWeatherCity('${id}',this.value);toggleWeatherInput('${id}');event.stopPropagation();}">
+                <div style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:11px;color:rgba(255,255,255,0.6)">Days <span class="wthDayBtns">${dayBtns}</span></div>
             </div>
         </div>`;
     }
@@ -3116,7 +3121,11 @@ const dclockResizeObs={};
 function sizeDClock(id){
     const el=document.getElementById('dclock_'+id); if(!el) return;
     const body=el.parentElement; if(!body) return;
-    const fw=Math.max(12,Math.round((body.offsetWidth||180)*0.20));
+    // Fit the text to BOTH the width and the height of the body (8 mono chars + letter-spacing).
+    const chars=Math.max(5,(el.textContent||'00:00:00').length);
+    const availW=Math.max(20,(body.clientWidth||180)-16);
+    const availH=Math.max(12,(body.clientHeight||50)-8);
+    const fw=Math.floor(Math.max(10,Math.min(availW/(chars*0.65),availH*0.85)));
     el.style.fontSize=fw+'px';
 }
 function startDigitalClock(id){
@@ -3231,33 +3240,39 @@ function renderCalendar(id){
 }
 
 // ── Weather ───────────────────────────────────────────────────────────
+const WX_ICON=c=>c===0?'☀️':c===1?'🌤️':c===2?'⛅':c===3?'☁️':(c===45||c===48)?'🌫️':(c>=51&&c<=57)?'🌦️':(c>=61&&c<=67)?'🌧️':(c>=71&&c<=77)?'❄️':(c>=80&&c<=82)?'🌦️':(c===85||c===86)?'🌨️':c>=95?'⛈️':'🌡️';
+const WX_DESC=c=>c===0?'Clear':c===1?'Mostly clear':c===2?'Partly cloudy':c===3?'Overcast':(c===45||c===48)?'Foggy':(c>=51&&c<=57)?'Drizzle':(c>=61&&c<=67)?'Rain':(c>=71&&c<=77)?'Snow':(c>=80&&c<=82)?'Showers':(c===85||c===86)?'Snow showers':c>=95?'Thunderstorm':'';
+function loadWeather(id,lat,lon,cityName){
+    const wdata=CFG.widgets[id]; if(!wdata) return;
+    const days=(wdata.data&&wdata.data.days)||1;
+    const descEl=document.getElementById('wthDesc_'+id);
+    if(cityName){const cel=document.getElementById('wthCity_'+id);if(cel) cel.textContent=cityName;}
+    fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current_weather=true&daily=weathercode,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=${Math.max(1,days)}`)
+        .then(r=>r.json()).then(d=>{
+            const cw=d.current_weather;
+            const iE=document.getElementById('wthIcon_'+id);if(iE) iE.textContent=WX_ICON(cw.weathercode);
+            const tE=document.getElementById('wthTemp_'+id);if(tE) tE.textContent=Math.round(cw.temperature)+'°C';
+            const dE=document.getElementById('wthDesc_'+id);if(dE) dE.textContent=WX_DESC(cw.weathercode);
+            const box=document.getElementById('wthDays_'+id);
+            if(box&&d.daily&&days>1){
+                box.innerHTML=d.daily.time.map((t,i)=>{
+                    const label=i===0?'Today':new Date(t+'T12:00:00').toLocaleDateString([], {weekday:'short'});
+                    return `<div class="wthDay"><div class="wthDayName">${label}</div><div class="wthDayIcon">${WX_ICON(d.daily.weathercode[i])}</div><div class="wthDayT">${Math.round(d.daily.temperature_2m_max[i])}°<span>${Math.round(d.daily.temperature_2m_min[i])}°</span></div></div>`;
+                }).join('');
+            }
+        }).catch(()=>{if(descEl) descEl.textContent='No internet';});
+}
 function fetchWeather(id){
     const wdata=CFG.widgets[id];if(!wdata) return;
     const city=(wdata.data&&wdata.data.city)||'';
     const descEl=document.getElementById('wthDesc_'+id);
     if(descEl) descEl.textContent='Loading…';
-
-    const setWeather=(lat,lon,cityName)=>{
-        if(cityName){const cel=document.getElementById('wthCity_'+id);if(cel) cel.textContent=cityName;}
-        fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current_weather=true`)
-            .then(r=>r.json()).then(d=>{
-                const cw=d.current_weather,code=cw.weathercode,temp=Math.round(cw.temperature);
-                const icons={0:'☀️',1:'🌤️',2:'⛅',3:'☁️',45:'🌫️',51:'🌦️',61:'🌧️',71:'❄️',80:'🌦️',95:'⛈️'};
-                const descs={0:'Clear',1:'Mostly clear',2:'Partly cloudy',3:'Overcast',45:'Foggy',51:'Drizzle',61:'Rain',71:'Snow',80:'Showers',95:'Thunderstorm'};
-                const icon=icons[code]||icons[Math.floor(code/10)*10]||'🌡️';
-                const desc=descs[code]||descs[Math.floor(code/10)*10]||'';
-                const iE=document.getElementById('wthIcon_'+id);if(iE) iE.textContent=icon;
-                const tE=document.getElementById('wthTemp_'+id);if(tE) tE.textContent=temp+'°C';
-                const dE=document.getElementById('wthDesc_'+id);if(dE) dE.textContent=desc;
-            }).catch(()=>{if(descEl) descEl.textContent='No internet';});
-    };
-
     if(city){
         fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1`)
             .then(r=>r.json()).then(d=>{
                 if(d.results&&d.results[0]){
                     const r=d.results[0];
-                    setWeather(r.latitude,r.longitude,r.name+', '+(r.country||''));
+                    loadWeather(id,r.latitude,r.longitude,r.name+', '+(r.country||''));
                 } else {if(descEl) descEl.textContent='City not found';}
             }).catch(()=>fetchWeatherByIP(id));
     } else {
@@ -3267,21 +3282,20 @@ function fetchWeather(id){
 function fetchWeatherByIP(id){
     const descEl=document.getElementById('wthDesc_'+id);
     fetch('https://ipapi.co/json/').then(r=>r.json()).then(geo=>{
-        const cityEl=document.getElementById('wthCity_'+id);
-        if(cityEl) cityEl.textContent=geo.city||'';
         const inp=document.getElementById('wthInput_'+id);
         if(inp&&!inp.value) inp.value=geo.city||'';
-        return fetch(`https://api.open-meteo.com/v1/forecast?latitude=${geo.latitude}&longitude=${geo.longitude}&current_weather=true`)
-            .then(r=>r.json()).then(d=>{
-                const cw=d.current_weather,code=cw.weathercode,temp=Math.round(cw.temperature);
-                const icons={0:'☀️',1:'🌤️',2:'⛅',3:'☁️',45:'🌫️',51:'🌦️',61:'🌧️',71:'❄️',80:'🌦️',95:'⛈️'};
-                const descs={0:'Clear',1:'Mostly clear',2:'Partly cloudy',3:'Overcast',45:'Foggy',51:'Drizzle',61:'Rain',71:'Snow',80:'Showers',95:'Thunderstorm'};
-                const icon=icons[code]||'🌡️',desc=descs[code]||'';
-                const iE=document.getElementById('wthIcon_'+id);if(iE) iE.textContent=icon;
-                const tE=document.getElementById('wthTemp_'+id);if(tE) tE.textContent=temp+'°C';
-                const dE=document.getElementById('wthDesc_'+id);if(dE) dE.textContent=desc;
-            });
+        loadWeather(id,geo.latitude,geo.longitude,geo.city||'');
     }).catch(()=>{if(descEl) descEl.textContent='No internet';});
+}
+function setWeatherDays(id,n){
+    const wdata=CFG.widgets[id];if(!wdata) return;
+    wdata.data=wdata.data||{}; wdata.data.days=n;
+    // More days need a wider widget: grow it (never shrink what the user set).
+    const need=n>1?Math.max(300,150+n*62):180;
+    if(n>1&&(wdata.wpx||0)<need) wdata.wpx=need;
+    if(n===1&&(wdata.wpx||0)>180&&(wdata.wpx||0)<=Math.max(300,150+7*62)) wdata.wpx=180;
+    CFG.widgets[id]=wdata; saveCFG();
+    renderWidget(wdata);
 }
 function toggleWeatherInput(id){
     const wrap=document.getElementById('wthInputWrap_'+id); if(!wrap) return;
@@ -3653,7 +3667,9 @@ setTimeout(()=>{
         try {
             const screens = nw.Screen.screens || [];
             const primary = screens.find(s => s.isBuiltIn) || screens[0];
-            if (primary && primary.bounds && primary.bounds.width > 0) return primary.bounds;
+            const live = window.screen;
+            if (primary && primary.bounds && primary.bounds.width > 0 &&
+                (!live || (primary.bounds.width === live.width && primary.bounds.height === live.height))) return primary.bounds;
         } catch (_) {}
         return { x: 0, y: 0, width: window.screen.width || 1920, height: window.screen.height || 1080 };
     };
@@ -3667,6 +3683,28 @@ setTimeout(()=>{
     try { nw.Screen.Init(); } catch (_) {}
     fit();
     [250, 1000, 2500, 6000].forEach(ms => setTimeout(fit, ms));
+    // Changing the GNOME theme/colour scheme makes the compositor re-decorate this window
+    // (title bar appears). Reloading the desktop afterwards restores the undecorated window.
+    try {
+        if (process.platform === 'linux') {
+            const mon = require('child_process').spawn('gsettings', ['monitor', 'org.gnome.desktop.interface'], { stdio: ['ignore', 'pipe', 'ignore'] });
+            let t = null;
+            mon.stdout.on('data', (d) => {
+                if (!/color-scheme|gtk-theme/.test(String(d))) return;
+                clearTimeout(t); t = setTimeout(() => location.reload(), 900);
+            });
+            mon.on('error', () => {});
+            window.addEventListener('beforeunload', () => { try { mon.kill(); } catch (_) {} });
+        }
+    } catch (_) {}
+    // nw.Screen events do not fire on Wayland: watch the screen size instead.
+    let lastW = window.screen.width, lastH = window.screen.height;
+    setInterval(() => {
+        if (window.screen.width !== lastW || window.screen.height !== lastH) {
+            lastW = window.screen.width; lastH = window.screen.height;
+            fit(); [300, 1200].forEach(ms => setTimeout(fit, ms));
+        }
+    }, 1000);
     try {
         nw.Screen.on('displayBoundsChanged', () => setTimeout(fit, 200));
         nw.Screen.on('displayAdded', () => setTimeout(fit, 200));

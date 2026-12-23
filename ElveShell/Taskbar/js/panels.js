@@ -42,6 +42,7 @@
             id,
             el,
             anchorEl: null,
+            isPinned: options.isPinned || null,
             isOpen: options.isOpen || (() => !!el && !el.classList.contains('hide')),
             close: options.close || (() => { if (el) el.classList.add('hide'); }),
         };
@@ -64,7 +65,8 @@
     }
 
     function closeAll(exceptId) {
-        panels.forEach((entry, id) => { if (id !== exceptId) close(id); });
+        // A pinned panel (Edgy sidebar) stays until it is closed explicitly.
+        panels.forEach((entry, id) => { if (id !== exceptId && !(entry.isPinned && entry.isPinned())) close(id); });
     }
 
     // ── Placement ───────────────────────────────────────────────────────────
@@ -167,7 +169,7 @@
             // The button that opened the panel toggles it itself on click.
             if (entry.anchorEl && path.includes(entry.anchorEl)) return true;
         }
-        return path.some(node => node.classList && node.classList.contains('shell-ctx-menu'));
+        return path.some(node => node.classList && (node.classList.contains('shell-ctx-menu') || node.classList.contains('elve-color-popup')));
     }
 
     function anyOpen() {

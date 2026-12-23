@@ -341,7 +341,7 @@
     console.log("checkpoint 1");
     var win = nw.Window.get();
     console.log(window.screen.width);
-    win.maximize();
+    // (no win.maximize(): this page is a <webview> of the taskbar, so that would resize the taskbar window)
     let keyActive=0;
     let UI=0;
     let UISizeH=420;
@@ -575,15 +575,22 @@
     // });
     //-------------------------Used to resize app if not used in fullscreen mode END-------------------------
 
-    win.setAlwaysOnTop(true); 
-    
+    // Native Wayland: nw.Tray and global hotkeys use X11 / legacy tray code that crashes the whole
+    // browser process (and this page is a <webview> of the taskbar, so nw.Window.get() is the taskbar
+    // window itself). Skip them there.
+    var NATIVE_WAYLAND = (process.env.ELVE_OZONE === 'wayland') ||
+        (!process.env.ELVE_OZONE && process.env.XDG_SESSION_TYPE === 'wayland' && !process.env.DISPLAY);
+    var tray = null;
+    if (!NATIVE_WAYLAND) {
     //-------------------------Add app to tray and add context menu to it START-------------------------
-    win.setShowInTaskbar(false); 
-    var tray = new nw.Tray({ title: 'Edgy', icon: 'App/edgylogo.png' });
+    try {
+    tray = new nw.Tray({ title: 'Edgy', icon: 'App/edgylogo.png' });
     var menu = new nw.Menu();
     menu.append(new nw.MenuItem({ type: 'normal', label: 'Reload' ,click: function() {win.reload();},}));
     menu.append(new nw.MenuItem({ type: 'normal', label: 'Close' ,click: function() {win.close();},}));
     tray.menu = menu;
+    } catch (e) { console.warn('[edgy] tray unavailable:', e.message); }
+    }
     //-------------------------Add app to tray and add context menu to it END-------------------------
 
     //------------------------------Adding global shortcuts START--------------------------------------
@@ -593,6 +600,7 @@
       active : function() {console.log("Global desktop keyboard shortcut: " + this.key + " active.");},
       failed : function(msg) {console.log(msg);} 
     };
+    if (!NATIVE_WAYLAND) try {
     var shortcut = new nw.Shortcut(option);
     nw.App.registerGlobalHotKey(shortcut); 
     shortcut.on('active', function() 
@@ -600,6 +608,7 @@
       if(UI==0) { keyActive=1;showUI(); }
       else if(UI==1) { keyActive=0;hideUI(); }
     });
+    } catch (e) { console.warn('[edgy] global hotkey unavailable:', e.message); }
      //------------------------------Adding global shortcuts END-------------------------------------- 
     console.log("checkpoint 8");
      //------------------------------Make div resizable programatically START-------------------------

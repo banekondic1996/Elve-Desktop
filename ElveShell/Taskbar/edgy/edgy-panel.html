@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Edgy</title>
+<style>
+  :host, #edgy { --fg:#e8eaed; --dim:#9aa0a6; --line:rgba(255,255,255,.12); --hover:rgba(255,255,255,.08); --accent:var(--desktop-accent, #4a9eff); --row:rgba(255,255,255,.04); }
+  :host(.light-mode) #edgy, #edgy.light { --fg:#202124; --dim:#5f6368; --line:rgba(0,0,0,.14); --hover:rgba(0,0,0,.07); --row:rgba(0,0,0,.04); }
+  * { box-sizing:border-box; }
+  #edgy { position:absolute; inset:0; display:flex; color:var(--fg); font:13px system-ui,sans-serif;
+          background:var(--taskbar-bg, rgba(32,33,36,.94)); border:1px solid var(--line); border-radius:18px; overflow:hidden;
+          box-shadow:0 12px 36px rgba(0,0,0,.35); user-select:none; }
+  #content { flex:1; min-width:0; display:flex; flex-direction:column; position:relative; }
+  #tabs { width:52px; display:flex; flex-direction:column; align-items:center; gap:6px; padding:8px 0; border-left:1px solid var(--line); overflow-y:auto; }
+  #tabs button { width:40px; height:40px; border:0; border-radius:10px; background:transparent; color:var(--fg); cursor:pointer; display:flex; align-items:center; justify-content:center; padding:0; flex:none; }
+  #tabs button:hover { background:var(--hover); }
+  #tabs button.active { background:var(--accent); color:#fff; }
+  #tabs button svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  #tabs button img { width:22px; height:22px; border-radius:4px; object-fit:contain; }
+  #tabs .sep { width:28px; height:1px; background:var(--line); margin:2px 0; flex:none; }
+  #tabs .grow { flex:1; }
+  .view { display:none; flex:1; min-height:0; flex-direction:column; padding:12px; }
+  .view.active { display:flex; }
+  h3 { margin:0 0 8px; font-size:14px; font-weight:600; display:flex; align-items:center; gap:8px; }
+  h3 small { color:var(--dim); font-weight:400; margin-left:auto; }
+  .tablewrap { flex:1; min-height:0; overflow:auto; border:1px solid var(--line); border-radius:10px; }
+  table { width:100%; border-collapse:collapse; table-layout:fixed; }
+  th { position:sticky; top:0; background:var(--taskbar-bg, #2b2d31); text-align:left; padding:6px 8px; font-weight:600; cursor:pointer; white-space:nowrap; border-bottom:1px solid var(--line); z-index:1; }
+  th.num, td.num { text-align:right; }
+  th .arrow { opacity:.7; font-size:10px; }
+  td { padding:4px 8px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; border-bottom:1px solid var(--line); }
+  th { overflow:hidden; text-overflow:ellipsis; }
+  th .rz { position:absolute; right:0; top:0; bottom:0; width:7px; cursor:col-resize; }
+  th .rz:hover, th .rz.drag { background:var(--accent); opacity:.6; }
+  tr:hover td { background:var(--hover); }
+  tr.sel td { background:var(--accent); color:#fff; }
+  .stats { display:flex; gap:8px; margin-bottom:10px; }
+  .stat { flex:1; border:1px solid var(--line); border-radius:10px; padding:8px 10px; background:var(--row); }
+  .stat span { color:var(--dim); font-size:11px; display:block; }
+  .stat b { font-size:22px; font-weight:600; line-height:1.15; }
+  .stat small { color:var(--dim); display:block; margin-top:1px; }
+  #tabs button.pinned { background:var(--accent); color:#fff; }
+  #tabs button.pinned svg { transform:rotate(-45deg); }
+  #grip { position:absolute; top:0; bottom:0; width:8px; cursor:ew-resize; z-index:70; display:none; }
+  #grip.left { left:0; } #grip.right { right:0; }
+  #grip:hover { background:var(--accent); opacity:.5; }
+  .actions { display:flex; gap:8px; align-items:center; margin-top:10px; }
+  .actions .status { color:var(--dim); flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .btn { border:1px solid var(--line); background:var(--row); color:var(--fg); border-radius:8px; padding:7px 14px; cursor:pointer; font:inherit; }
+  .btn:hover { background:var(--hover); }
+  .btn.danger { background:#c5392f; border-color:#c5392f; color:#fff; }
+  .btn.danger:hover { background:#d9473d; }
+  .btn:disabled { opacity:.4; cursor:default; }
+  .seg { display:flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; margin-left:auto; }
+  .seg button { border:0; background:transparent; color:var(--fg); padding:4px 10px; cursor:pointer; font:inherit; }
+  .seg button.on { background:var(--accent); color:#fff; }
+  .card { border:1px solid var(--line); border-radius:10px; padding:8px 10px; margin-bottom:8px; background:var(--row); }
+  .card b { font-weight:600; }
+  .card .ip { color:var(--dim); font-family:monospace; font-size:12px; word-break:break-all; }
+  .rate { display:flex; gap:14px; margin-top:4px; }
+  .rate span { color:var(--dim); }
+  .list { flex:1; overflow:auto; min-height:0; }
+  .item { display:flex; align-items:center; gap:8px; padding:6px 8px; border-bottom:1px solid var(--line); }
+  .item .name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .item .sub { color:var(--dim); font-size:11px; display:block; overflow:hidden; text-overflow:ellipsis; }
+  .item .state { color:var(--dim); font-size:11px; }
+  .item .state.on { color:#4caf50; }
+  .empty { color:var(--dim); padding:20px; text-align:center; }
+  input[type=text], input[type=search] { background:var(--row); border:1px solid var(--line); color:var(--fg); border-radius:8px; padding:6px 10px; font:inherit; width:100%; user-select:text; }
+  .switch { position:relative; width:38px; height:22px; flex:none; }
+  .switch input { opacity:0; width:0; height:0; }
+  .switch span { position:absolute; inset:0; background:var(--line); border-radius:22px; cursor:pointer; transition:.15s; }
+  .switch span:before { content:""; position:absolute; width:16px; height:16px; left:3px; top:3px; background:#fff; border-radius:50%; transition:.15s; }
+  .switch input:checked + span { background:var(--accent); }
+  .switch input:checked + span:before { transform:translateX(16px); }
+  .row { display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--line); }
+  .row .grow { flex:1; }
+  .row small { color:var(--dim); display:block; }
+  #webs { position:absolute; inset:0; pointer-events:none; z-index:0; }
+  .view { position:relative; z-index:1; }
+  #webs webview { position:absolute; inset:0; width:100%; height:100%; border:0; display:none; }
+  #webs webview.active { display:flex; pointer-events:auto; }
+  #ctx { position:absolute; display:none; z-index:50; min-width:150px; background:var(--taskbar-bg, #2b2d31); border:1px solid var(--line); border-radius:10px; padding:4px; box-shadow:0 8px 24px rgba(0,0,0,.4); }
+  #ctx div { padding:7px 12px; border-radius:6px; cursor:pointer; }
+  #ctx div:hover { background:var(--hover); }
+  #dlg { position:absolute; inset:0; z-index:60; display:none; align-items:center; justify-content:center; background:rgba(0,0,0,.45); }
+  #dlg .box { width:320px; background:var(--taskbar-bg, #2b2d31); border:1px solid var(--line); border-radius:14px; padding:14px; }
+  #dlg label { display:block; margin:8px 0 4px; color:var(--dim); }
+  #dlg .actions { justify-content:flex-end; }
+  .colors { display:flex; gap:8px; flex-wrap:wrap; margin-top:6px; }
+  .colors i { width:22px; height:22px; border-radius:50%; cursor:pointer; border:2px solid transparent; }
+  .colors i.on { border-color:var(--fg); }
+</style>
+</head>
+<body>
+<div id="edgy">
+  <div id="grip"></div>
+  <div id="content">
+    <div id="webs"></div>
+    <div class="view" id="v-proc">
+      <div class="stats">
+        <div class="stat"><span>CPU</span><b id="st-cpu">0%</b></div>
+        <div class="stat"><span>Memory</span><b id="st-mem">0%</b><small id="st-gb"></small></div>
+      </div>
+      <h3>Task manager <small id="proc-count"></small></h3>
+      <div class="tablewrap"><table id="proc-table" data-cols="0,70,90">
+        <thead><tr>
+          <th data-k="name">Name <span class="arrow"></span></th>
+          <th data-k="cpu" class="num">CPU <span class="arrow"></span></th>
+          <th data-k="mem" class="num">Memory <span class="arrow"></span></th>
+        </tr></thead><tbody id="proc-body"></tbody></table></div>
+      <div class="actions"><span class="status" id="proc-status">Select a process</span><button class="btn danger" id="proc-kill" disabled>Kill process</button></div>
+    </div>
+    <div class="view" id="v-net">
+      <h3>Network <small id="net-total"></small></h3>
+      <div id="net-ifs"></div>
+      <div class="tablewrap"><table id="net-table" data-cols="0,60,110,90,90"><thead><tr><th>Remote IP</th><th class="num">Port</th><th>App</th><th class="num">↓</th><th class="num">↑</th></tr></thead><tbody id="net-body"></tbody></table></div>
+    </div>
+    <div class="view" id="v-svc">
+      <h3>Services
+        <div class="seg"><button data-scope="system" class="on">System</button><button data-scope="user">User</button></div></h3>
+      <input type="search" id="svc-filter" placeholder="Filter services…" style="margin-bottom:8px">
+      <div class="list" id="svc-list"></div>
+      <div class="actions"><span class="status" id="svc-status"></span></div>
+    </div>
+    <div class="view" id="v-usr">
+      <h3>Logged in users <small id="usr-count"></small></h3>
+      <div class="tablewrap"><table id="usr-table" data-cols="0,70,0,110"><thead><tr><th>User</th><th>TTY</th><th>From</th><th>Since</th></tr></thead><tbody id="usr-body"></tbody></table></div>
+    </div>
+    <div class="view" id="v-start">
+      <h3>Startup applications</h3>
+      <div class="list" id="start-list"></div>
+      <div class="actions"><span class="status" id="start-status"></span></div>
+    </div>
+    <div class="view" id="v-set">
+      <h3>Edgy settings</h3>
+      <div class="row"><div class="grow">Offline mode<small>System tools instead of websites</small></div>
+        <label class="switch"><input type="checkbox" id="set-offline"><span></span></label></div>
+      <div class="row"><div class="grow">Kill tabs<small>Online mode: end inactive tabs to free RAM</small></div>
+        <label class="switch"><input type="checkbox" id="set-kill"><span></span></label></div>
+      <div class="row"><div class="grow">Add website tab<small>Used when offline mode is off</small></div>
+        <button class="btn" id="set-add">Add tab</button></div>
+      <div class="row"><div class="grow">Edge hover bar colour<small>Hover it to open the sidebar</small></div>
+        <input type="color" id="set-hover" style="width:40px;height:28px;border:0;background:none;padding:0"></div>
+      <div class="row" style="display:block"><div>Transparency</div>
+        <input type="range" id="set-alpha" min="40" max="100" style="width:100%"></div>
+    </div>
+    <div id="ctx"></div>
+    <div id="dlg"><div class="box">
+      <h3 id="dlg-title"></h3>
+      <label>Address</label><input type="text" id="dlg-url" placeholder="https://example.com">
+      <label>Icon (image URL or file path, optional)</label><input type="text" id="dlg-icon" placeholder="auto">
+      <div class="actions"><button class="btn" id="dlg-cancel">Cancel</button><button class="btn" id="dlg-ok" style="background:var(--accent);color:#fff">Save</button></div>
+    </div></div>
+  </div>
+  <div id="tabs"></div>
+</div>
+<script src="edgy-system.js"></script>
+<script>
+(function () {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const $ = (id) => document.getElementById(id);
+  const CONFIG_DIR = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'elve');
+  const CONFIG_FILE = path.join(CONFIG_DIR, 'edgy.json');
+  const DEFAULTS = {
+    offline: true, killTabs: true, alpha: 94, width: 470, hoverColor: '#9696a0', cols: {},
+    tabs: [
+      { id: 'w1', url: 'https://windows.msn.com/windows/newsbar', icon: '' },
+      { id: 'w2', url: 'https://chatgpt.com/', icon: '' },
+      { id: 'w3', url: 'https://copilot.microsoft.com/', icon: '' }
+    ]
+  };
+  let cfg = JSON.parse(JSON.stringify(DEFAULTS));
+  try { Object.assign(cfg, JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'))); } catch (_) {}
+  function save() {
+    try { fs.mkdirSync(CONFIG_DIR, { recursive: true }); fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2)); } catch (e) { console.warn('[Edgy] save failed', e); }
+  }
+
+  const ICONS = {
+    proc: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 14l2 2 3-4 3 3"/></svg>',
+    net:  '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>',
+    svc:  '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.7a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.5a7 7 0 0 0 0 2.4l-2 1.5 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.7a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"/></svg>',
+    usr:  '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>',
+    start:'<svg viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.4 6.4a8 8 0 1 0 11.2 0"/></svg>',
+    set:  '<svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>',
+    pin:  '<svg viewBox="0 0 24 24"><path d="M9 3h6l-1 6 3 3v2H7v-2l3-3-1-6z"/><path d="M12 14v7"/></svg>',
+    add:  '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+    globe:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>'
+  };
+  const OFFLINE_TABS = [
+    { id: 'proc', title: 'Task manager', icon: ICONS.proc },
+    { id: 'net', title: 'Network', icon: ICONS.net },
+    { id: 'svc', title: 'Services', icon: ICONS.svc },
+    { id: 'usr', title: 'Logged in users', icon: ICONS.usr },
+    { id: 'start', title: 'Startup applications', icon: ICONS.start }
+  ];
+
+  let visible = false, pinned = false;
+  let current = null;       // 'proc' | 'net' | ... | 'set' | 'web:<id>'
+  let timer = null;
+
+  // ── Tab bar ───────────────────────────────────────────────────────────
+  function favicon(url) {
+    try { return 'https://www.google.com/s2/favicons?sz=64&domain=' + new URL(url).hostname; } catch (_) { return ''; }
+  }
+  function iconSrc(t) {
+    if (!t.icon) return favicon(t.url);
+    return /^(https?:|data:|file:)/.test(t.icon) ? t.icon : 'file://' + t.icon;
+  }
+  function renderTabs() {
+    const bar = $('tabs');
+    bar.innerHTML = '';
+    const mk = (id, title, html) => {
+      const b = document.createElement('button');
+      b.title = title; b.dataset.tab = id; b.innerHTML = html;
+      if (id === current) b.classList.add('active');
+      b.addEventListener('click', () => select(id));
+      bar.appendChild(b);
+      return b;
+    };
+    if (cfg.offline) {
+      OFFLINE_TABS.forEach(t => mk(t.id, t.title, t.icon));
+    } else {
+      cfg.tabs.forEach(t => {
+        const b = mk('web:' + t.id, t.url, '<img>');
+        const img = b.querySelector('img');
+        img.src = iconSrc(t);
+        img.onerror = () => { b.innerHTML = ICONS.globe; };
+        b.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); showCtx(e, t); });
+      });
+      mk('add', 'Add tab', ICONS.add).onclick = () => openDialog(null);
+    }
+    const g = document.createElement('div'); g.className = 'grow'; bar.appendChild(g);
+    const pb = mk('pin', pinned ? 'Unpin (closes when the mouse leaves)' : 'Pin: keep open and resizable', ICONS.pin);
+    pb.classList.toggle('pinned', pinned);
+    mk('set', 'Settings', ICONS.set);
+  }
+
+  function select(id) {
+    if (id === 'add') return;
+    if (id === 'pin') { setPinned(!pinned); return; }
+    current = id;
+    hideCtx();
+    document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === id));
+    document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'v-' + id));
+    // Only the active web tab stays alive: every other one is terminated to free its RAM.
+    document.querySelectorAll('#webs webview').forEach(w => {
+      const mine = 'web:' + w.dataset.id === id;
+      if (mine) w.classList.add('active');
+      else if (cfg.killTabs !== false) killWebview(w);   // "Kill tabs" on: end every inactive tab
+      else w.classList.remove('active');
+    });
+    if (id.startsWith('web:')) ensureWebview(id.slice(4));
+    restartTimer();
+  }
+
+  // ── Updates only while visible and on the tab that needs them ──────────
+  function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
+  function restartTimer() {
+    stopTimer();
+    if (!visible) return;
+    const run = { proc: [refreshProcs, 1500], net: [refreshNet, 2000], usr: [refreshUsers, 5000] }[current];
+    if (run) { run[0](); timer = setInterval(run[0], run[1]); }
+    else if (current === 'svc') refreshServices();
+    else if (current === 'start') refreshStartup();
+  }
+  window.onPanelShow = function () {
+    visible = true;
+    if (!current) current = cfg.offline ? 'proc' : (cfg.tabs[0] ? 'web:' + cfg.tabs[0].id : 'set');
+    applyLook();
+    renderTabs();
+    select(current);
+  };
+  window.onPanelHide = function () { visible = false; pinned = false; updateGrip(); stopTimer(); hideCtx(); };
+
+  // ── Pinning and width resizing ────────────────────────────────────────
+  function setPinned(v) {
+    pinned = !!v;
+    try { window.setEdgyPinned && window.setEdgyPinned(pinned); } catch (_) {}
+    document.querySelectorAll('#tabs button[data-tab=pin]').forEach(b => { b.classList.toggle('pinned', pinned); b.title = pinned ? 'Unpin (closes when the mouse leaves)' : 'Pin: keep open and resizable'; });
+    updateGrip();
+  }
+  function updateGrip() {
+    const g = $('grip');
+    const onLeft = String(window.barPosition || 'bottom') === 'left';
+    g.className = onLeft ? 'right' : 'left';
+    g.style.display = pinned ? 'block' : 'none';
+  }
+  $('grip').addEventListener('pointerdown', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const g = $('grip'); g.setPointerCapture(e.pointerId);
+    const startX = e.screenX, startW = cfg.width || 470;
+    const dir = g.classList.contains('left') ? -1 : 1;
+    const mv = (ev) => {
+      const w = Math.round(startW + dir * (ev.screenX - startX));
+      const applied = window.setEdgyWidth ? window.setEdgyWidth(w) : w;
+      cfg.width = applied;
+    };
+    const up = () => { g.removeEventListener('pointermove', mv); g.removeEventListener('pointerup', up); save(); };
+    g.addEventListener('pointermove', mv); g.addEventListener('pointerup', up);
+  });
+
+  // ── Resizable table columns ───────────────────────────────────────────
+  function initResizable(table) {
+    const ths = Array.from(table.querySelectorAll('thead th'));
+    const defaults = (table.dataset.cols || '').split(',').map(Number);
+    const saved = (cfg.cols && cfg.cols[table.id]) || [];
+    const cg = document.createElement('colgroup');
+    const cols = ths.map((th, i) => {
+      const c = document.createElement('col');
+      const w = saved[i] || defaults[i];
+      if (w) c.style.width = w + 'px';
+      cg.appendChild(c);
+      const h = document.createElement('span'); h.className = 'rz'; th.appendChild(h);
+      h.addEventListener('click', (e) => e.stopPropagation());
+      h.addEventListener('pointerdown', (e) => {
+        e.preventDefault(); e.stopPropagation(); h.setPointerCapture(e.pointerId); h.classList.add('drag');
+        const x0 = e.clientX, w0 = th.getBoundingClientRect().width;
+        const mv = (ev) => { c.style.width = Math.max(40, Math.round(w0 + ev.clientX - x0)) + 'px'; };
+        const up = () => {
+          h.classList.remove('drag'); h.removeEventListener('pointermove', mv); h.removeEventListener('pointerup', up);
+          cfg.cols = cfg.cols || {}; cfg.cols[table.id] = cols.map(cc => parseInt(cc.style.width) || 0); save();
+        };
+        h.addEventListener('pointermove', mv); h.addEventListener('pointerup', up);
+      });
+      return c;
+    });
+    table.insertBefore(cg, table.firstChild);
+  }
+
+  // ── Task manager ──────────────────────────────────────────────────────
+  let procs = [], sortKey = 'cpu', sortDir = -1, selPid = null;
+  const fmtMem = (b) => b >= 1073741824 ? (b / 1073741824).toFixed(2) + ' GB' : b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB';
+  function refreshProcs() {
+    try { procs = EdgySys.processes(); } catch (e) { $('proc-status').textContent = 'Error: ' + e.message; return; }
+    renderProcs();
+    try {
+      const t = EdgySys.totals();
+      $('st-cpu').textContent = Math.round(t.cpu) + '%';
+      $('st-mem').textContent = Math.round(t.memPercent) + '%';
+      const gb = (b) => b / 1073741824;
+      $('st-gb').textContent = gb(t.memUsed).toFixed(1) + ' / ' + (gb(t.memTotal) >= 10 ? Math.ceil(gb(t.memTotal)) : gb(t.memTotal).toFixed(1)) + ' GB';
+    } catch (_) {}
+  }
+  function renderProcs() {
+    const k = sortKey, d = sortDir;
+    const list = procs.slice().sort((a, b) => (k === 'name' ? String(a.name).localeCompare(String(b.name)) : (a[k] - b[k])) * d);
+    $('proc-count').textContent = list.length + ' processes';
+    const body = $('proc-body');
+    body.replaceChildren();
+    list.slice(0, 400).forEach(p => {
+      const tr = document.createElement('tr');
+      tr.dataset.pid = p.pid;
+      if (p.pid === selPid) tr.className = 'sel';
+      tr.title = (p.user || '') + '  PID ' + p.pid;
+      tr.innerHTML = '<td></td><td class="num"></td><td class="num"></td>';
+      tr.children[0].textContent = p.name;
+      tr.children[1].textContent = p.cpu.toFixed(1) + '%';
+      tr.children[2].textContent = fmtMem(p.mem);
+      body.appendChild(tr);
+    });
+    document.querySelectorAll('#proc-table th').forEach(th => {
+      th.querySelector('.arrow').textContent = th.dataset.k === k ? (d < 0 ? '▼' : '▲') : '';
+    });
+  }
+  $('proc-table').querySelectorAll('th').forEach(th => th.addEventListener('click', () => {
+    const k = th.dataset.k;
+    if (sortKey === k) sortDir = -sortDir; else { sortKey = k; sortDir = k === 'name' ? 1 : -1; }
+    renderProcs();
+  }));
+  $('proc-body').addEventListener('click', (e) => {
+    const tr = e.target.closest('tr'); if (!tr) return;
+    selPid = Number(tr.dataset.pid);
+    $('proc-body').querySelectorAll('tr.sel').forEach(r => r.classList.remove('sel'));
+    tr.classList.add('sel');
+    const p = procs.find(x => x.pid === selPid);
+    $('proc-status').textContent = p ? p.name + ' (PID ' + p.pid + ')' : '';
+    $('proc-kill').disabled = false;
+  });
+  $('proc-kill').addEventListener('click', async () => {
+    if (!selPid) return;
+    $('proc-kill').disabled = true;
+    const msg = await EdgySys.killProcess(selPid);
+    $('proc-status').textContent = msg;
+    selPid = null;
+    refreshProcs();
+  });
+
+  // ── Network ───────────────────────────────────────────────────────────
+  const fmtRate = (b) => b >= 1048576 ? (b / 1048576).toFixed(2) + ' MB/s' : (b / 1024).toFixed(1) + ' KB/s';
+  const fmtTot = (b) => b >= 1073741824 ? (b / 1073741824).toFixed(2) + ' GB' : (b / 1048576).toFixed(1) + ' MB';
+  function refreshNet() {
+    let list = [];
+    try { list = EdgySys.network(); } catch (e) { $('net-ifs').textContent = e.message; return; }
+    const box = $('net-ifs'); box.replaceChildren();
+    let d = 0, u = 0;
+    list.filter(n => n.name !== 'lo').forEach(n => {
+      d += n.down || 0; u += n.upload || 0;
+      const addrs = [].concat(n.v4 || [], n.v6 || []);
+      if (!addrs.length) return;
+      const c = document.createElement('div'); c.className = 'item';
+      c.innerHTML = '<div class="name"><span></span><span class="sub"></span></div><span class="state"></span>';
+      c.querySelector('.name span').textContent = n.name + '  ' + (n.v4[0] || n.v6[0]);
+      c.querySelector('.sub').textContent = addrs.slice(1).join('  ');
+      c.querySelector('.state').textContent = '↓ ' + fmtRate(n.down || 0) + '   ↑ ' + fmtRate(n.upload || 0);
+      box.appendChild(c);
+    });
+    $('net-total').textContent = '↓ ' + fmtRate(d) + '  ↑ ' + fmtRate(u);
+    EdgySys.connections((err, rows) => {
+      if (current !== 'net') return;
+      const body = $('net-body'); body.replaceChildren();
+      rows = (rows || []).sort((a, b) => (b.rxRate + b.txRate) - (a.rxRate + a.txRate) || (b.rx + b.tx) - (a.rx + a.tx));
+      if (!rows.length) {
+        body.innerHTML = '<tr><td colspan="5" class="empty"></td></tr>';
+        body.querySelector('td').textContent = err ? 'Needs the "ss" tool (iproute2)' : 'No active connections';
+        return;
+      }
+      rows.slice(0, 200).forEach(r => {
+        const tr = document.createElement('tr');
+        tr.title = r.local + ' → ' + r.ip + ':' + r.port + '   total ↓ ' + fmtTot(r.rx) + ' ↑ ' + fmtTot(r.tx);
+        tr.innerHTML = '<td></td><td class="num"></td><td></td><td class="num"></td><td class="num"></td>';
+        tr.children[0].textContent = r.ip; tr.children[1].textContent = r.port; tr.children[2].textContent = r.proc;
+        tr.children[3].textContent = fmtRate(r.rxRate); tr.children[4].textContent = fmtRate(r.txRate);
+        body.appendChild(tr);
+      });
+    });
+  }
+
+  // ── Services ──────────────────────────────────────────────────────────
+  let svcScope = 'system', svcData = [];
+  function refreshServices() {
+    $('svc-status').textContent = 'Loading…';
+    const scope = svcScope;
+    EdgySys.services(scope, (err, list) => {
+      if (scope !== svcScope) return;
+      svcData = list || [];
+      $('svc-status').textContent = err ? String(err.message || err) : svcData.length + ' services';
+      renderServices();
+    });
+  }
+  function renderServices() {
+    const q = $('svc-filter').value.trim().toLowerCase();
+    const box = $('svc-list'); box.replaceChildren();
+    svcData.filter(s => !q || s.name.toLowerCase().includes(q) || (s.description || '').toLowerCase().includes(q)).slice(0, 300).forEach(s => {
+      const it = document.createElement('div'); it.className = 'item';
+      const on = s.enabledState === 'enabled' || s.enabledState === 'enabled-runtime';
+      it.innerHTML = '<div class="name"></div><span class="state"></span><button class="btn"></button>';
+      it.querySelector('.name').innerHTML = '<span></span><span class="sub"></span>';
+      it.querySelector('.name span').textContent = s.name;
+      it.querySelector('.sub').textContent = (s.description || '') + (s.active ? '  •  ' + s.active + (s.sub ? '/' + s.sub : '') : '');
+      const st = it.querySelector('.state'); st.textContent = s.enabledState || ''; if (s.active === 'running' || s.active === 'active') st.classList.add('on');
+      const b = it.querySelector('button');
+      const canToggle = ['enabled', 'disabled', 'enabled-runtime'].includes(s.enabledState);
+      b.textContent = on ? 'Disable' : 'Enable';
+      b.disabled = !canToggle;
+      b.addEventListener('click', () => {
+        b.disabled = true; $('svc-status').textContent = (on ? 'Disabling ' : 'Enabling ') + s.name + '…';
+        EdgySys.serviceAction(svcScope, s.name, on ? 'disable' : 'enable', (err) => {
+          $('svc-status').textContent = err ? ('Failed: ' + (err.message || err)) : (on ? 'Disabled ' : 'Enabled ') + s.name;
+          refreshServices();
+        });
+      });
+      box.appendChild(it);
+    });
+  }
+  document.querySelectorAll('#v-svc .seg button').forEach(b => b.addEventListener('click', () => {
+    svcScope = b.dataset.scope;
+    document.querySelectorAll('#v-svc .seg button').forEach(x => x.classList.toggle('on', x === b));
+    refreshServices();
+  }));
+  $('svc-filter').addEventListener('input', renderServices);
+
+  // ── Users ─────────────────────────────────────────────────────────────
+  function refreshUsers() {
+    EdgySys.users((err, list) => {
+      list = list || [];
+      $('usr-count').textContent = list.length + ' sessions';
+      const body = $('usr-body'); body.replaceChildren();
+      if (!list.length) { body.innerHTML = '<tr><td colspan="4" class="empty">' + (err ? String(err.message || err) : 'Nobody listed') + '</td></tr>'; return; }
+      list.forEach(u => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = '<td></td><td></td><td></td><td></td>';
+        tr.children[0].textContent = u.user; tr.children[1].textContent = u.tty;
+        tr.children[2].textContent = u.from || 'local'; tr.children[3].textContent = u.since || '';
+        body.appendChild(tr);
+      });
+    });
+  }
+
+  // ── Startup apps ──────────────────────────────────────────────────────
+  function refreshStartup() {
+    let list = [];
+    try { list = EdgySys.autostart(); } catch (e) { $('start-status').textContent = e.message; }
+    const box = $('start-list'); box.replaceChildren();
+    list.forEach(a => {
+      const it = document.createElement('div'); it.className = 'item';
+      it.innerHTML = '<div class="name"><span></span><span class="sub"></span></div><label class="switch"><input type="checkbox"><span></span></label>';
+      it.querySelector('.name span').textContent = a.name;
+      it.querySelector('.sub').textContent = a.exec || a.file;
+      const cb = it.querySelector('input'); cb.checked = !!a.enabled;
+      cb.addEventListener('change', () => {
+        try { EdgySys.setAutostart(a, cb.checked); $('start-status').textContent = a.name + (cb.checked ? ' enabled' : ' disabled'); }
+        catch (e) { $('start-status').textContent = 'Failed: ' + e.message; cb.checked = !cb.checked; }
+      });
+      box.appendChild(it);
+    });
+    if (!list.length) box.innerHTML = '<div class="empty">No startup applications found</div>';
+  }
+
+  // ── Web tabs (online mode) ────────────────────────────────────────────
+  function ensureWebview(id) {
+    const t = cfg.tabs.find(x => x.id === id); if (!t) return;
+    let w = document.querySelector('#webs webview[data-id="' + id + '"]');
+    if (!w) {
+      w = document.createElement('webview');
+      w.dataset.id = id;
+      // persist: keeps cookies/cache on disk between tabs and sessions (plain 'trusted' is in-memory only).
+      w.setAttribute('partition', 'persist:trusted');
+      w.setAttribute('webpreferences', 'allowRunningInsecureContent, javascript=yes');
+      w.addEventListener('newwindow', (e) => {
+        e.preventDefault();
+        try { nw.Shell.openExternal(e.targetUrl); } catch (_) {}
+      });
+      w.src = t.url;
+      $('webs').appendChild(w);
+    }
+    document.querySelectorAll('#webs webview').forEach(x => x.classList.toggle('active', x === w));
+  }
+  function killWebview(w) { try { w.terminate && w.terminate(); } catch (_) {} try { w.remove(); } catch (_) {} }
+  function removeWebview(id) { const w = document.querySelector('#webs webview[data-id="' + id + '"]'); if (w) killWebview(w); }
+  function killAllWebviews() { document.querySelectorAll('#webs webview').forEach(killWebview); }
+  window.onEdgyUnload = killAllWebviews;
+
+  // Context menu (change icon / edit URL / remove)
+  function showCtx(e, tab) {
+    const m = $('ctx');
+    m.innerHTML = '<div data-a="edit">Edit address / icon</div><div data-a="reload">Reload</div><div data-a="remove">Remove</div>';
+    const r = $('content').getBoundingClientRect();
+    m.style.display = 'block';
+    m.style.left = Math.max(4, Math.min(e.clientX - r.left - 150, r.width - 170)) + 'px';
+    m.style.top = Math.max(4, Math.min(e.clientY - r.top, r.height - 110)) + 'px';
+    m.onclick = (ev) => {
+      const a = ev.target.dataset.a; hideCtx();
+      if (a === 'edit') openDialog(tab);
+      else if (a === 'reload') document.querySelector('#webs webview[data-id="' + tab.id + '"]')?.reload();
+      else if (a === 'remove') {
+        cfg.tabs = cfg.tabs.filter(x => x.id !== tab.id); save(); removeWebview(tab.id);
+        if (current === 'web:' + tab.id) current = cfg.tabs[0] ? 'web:' + cfg.tabs[0].id : 'set';
+        renderTabs(); select(current);
+      }
+    };
+  }
+  function hideCtx() { $('ctx').style.display = 'none'; }
+  $('content').addEventListener('pointerdown', (e) => { if (!e.target.closest('#ctx')) hideCtx(); });
+
+  let editing = null;
+  function openDialog(tab) {
+    editing = tab;
+    $('dlg-title').textContent = tab ? 'Edit tab' : 'Add tab';
+    $('dlg-url').value = tab ? tab.url : '';
+    $('dlg-icon').value = tab ? tab.icon : '';
+    $('dlg').style.display = 'flex';
+    setTimeout(() => $('dlg-url').focus(), 50);
+  }
+  $('dlg-cancel').onclick = () => { $('dlg').style.display = 'none'; };
+  $('dlg-ok').onclick = () => {
+    let url = $('dlg-url').value.trim(); if (!url) return;
+    if (!/^[a-z]+:\/\//i.test(url)) url = 'https://' + url;
+    const icon = $('dlg-icon').value.trim();
+    if (editing) {
+      const changed = editing.url !== url; editing.url = url; editing.icon = icon;
+      if (changed) removeWebview(editing.id);
+    } else {
+      editing = { id: 'w' + Date.now().toString(36), url, icon }; cfg.tabs.push(editing);
+    }
+    save(); $('dlg').style.display = 'none';
+    const id = 'web:' + editing.id;
+    renderTabs(); select(id);
+  };
+  $('dlg').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('dlg-ok').click(); if (e.key === 'Escape') { e.stopPropagation(); $('dlg-cancel').click(); } });
+
+  // ── Settings ──────────────────────────────────────────────────────────
+  function applyLook() {
+    const root = $('edgy');
+    root.style.opacity = String(Math.max(40, cfg.alpha) / 100);
+    root.classList.toggle('light', document.documentElement?.classList?.contains('taskbar-light') || window.__elvePanelDarkMode === false);
+    $('set-offline').checked = !!cfg.offline;
+    $('set-kill').checked = cfg.killTabs !== false;
+    $('set-alpha').value = cfg.alpha;
+    $('set-add').disabled = !!cfg.offline;
+    $('set-hover').value = cfg.hoverColor || '#9696a0';
+    updateGrip();
+  }
+  $('set-offline').addEventListener('change', (e) => {
+    cfg.offline = e.target.checked; save();
+    killAllWebviews();
+    current = cfg.offline ? 'proc' : (cfg.tabs[0] ? 'web:' + cfg.tabs[0].id : 'set');
+    applyLook(); renderTabs(); select(current);
+  });
+  $('set-kill').addEventListener('change', (e) => { cfg.killTabs = e.target.checked; save(); if (cfg.killTabs) document.querySelectorAll('#webs webview').forEach(w => { if (!w.classList.contains('active')) killWebview(w); }); });
+  $('set-alpha').addEventListener('input', (e) => { cfg.alpha = Number(e.target.value); $('edgy').style.opacity = String(cfg.alpha / 100); });
+  $('set-alpha').addEventListener('change', save);
+  $('set-add').onclick = () => openDialog(null);
+
+  $('set-hover').addEventListener('input', (e) => { cfg.hoverColor = e.target.value; try { window.applyEdgyHover && window.applyEdgyHover(cfg.hoverColor); } catch (_) {} });
+  $('set-hover').addEventListener('change', save);
+
+  ['proc-table', 'net-table', 'usr-table'].forEach(id => initResizable($(id)));
+  applyLook();
+})();
+</script>
+</body>
+</html>

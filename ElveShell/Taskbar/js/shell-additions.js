@@ -93,6 +93,10 @@
         clipEl.addEventListener('click', (event) => {
             const action = event.target.closest('[data-act]')?.dataset.act;
             if (action === 'close') closeClipboard();
+            else if (action === 'del') {
+                const row = event.target.closest('[data-index]');
+                if (row) { clipboardHistory.splice(Number(row.dataset.index), 1); renderClipboardList(); window.Panels.reposition('clipboardManagerID'); }
+            }
             else if (action === 'clear') { clipboardHistory.length = 0; renderClipboardList(); window.Panels.reposition('clipboardManagerID'); }
             else {
                 const row = event.target.closest('[data-index]');
@@ -116,7 +120,7 @@
             const body = item.type === 'text'
                 ? `<div style="color:white;font-size:12px;white-space:pre-wrap;word-break:break-all;line-height:1.4">${escapeHtml(item.content.length > 120 ? item.content.slice(0, 120) + '...' : item.content)}</div>`
                 : `<img src="data:image/${item.type};base64,${item.data}" alt="Clipboard image" style="display:block;max-height:80px;max-width:100%;object-fit:contain;border-radius:4px">`;
-            return `<div data-index="${index}" style="${rowStyle}">${body}<div style="color:rgba(255,255,255,0.35);font-size:10px;margin-top:4px">${time}</div></div>`;
+            return `<div data-index="${index}" style="${rowStyle};position:relative;padding-right:28px"><button data-act="del" title="Remove" style="position:absolute;top:5px;right:6px;width:18px;height:18px;line-height:16px;padding:0;border:0;border-radius:50%;background:rgba(255,255,255,0.10);color:rgba(255,255,255,0.75);cursor:pointer;font-size:12px">✕</button>${body}<div style="color:rgba(255,255,255,0.35);font-size:10px;margin-top:4px">${time}</div></div>`;
         }).join('');
     }
 
@@ -190,6 +194,7 @@
     let hideTimer = null;
     let hovered = false;
 
+    const WINV = (window.ELVE_WIN && window.ELVE_WIN.system.volume) || null;   // Windows edition
     const GET_VOLUME_COMMAND = 'wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null || pactl get-sink-volume @DEFAULT_SINK@';
     const TOGGLE_MUTE_COMMAND = 'wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle 2>/dev/null || pactl set-sink-mute @DEFAULT_SINK@ toggle';
 
@@ -215,10 +220,12 @@
         const v = Math.max(0, Math.min(150, Math.round(Number(value))));
         ownChangeUntil = Date.now() + 400;
         lastObservedVolume = v;
+        if (WINV) { WINV.set(Math.min(100, v)); showVolumeOSD(v); return; }
         exec(`wpctl set-volume @DEFAULT_AUDIO_SINK@ ${v}% 2>/dev/null || pactl set-sink-volume @DEFAULT_SINK@ ${v}%`, () => {});
         showVolumeOSD(v);
     }
     function adjustVolume(delta) {
+        if (WINV) { WINV.start(); return setVolume((WINV.state.muted ? 0 : WINV.state.volume) + delta); }
         exec(GET_VOLUME_COMMAND, (error, stdout) => {
             const percent = (stdout.match(/(\d+(?:\.\d+)?)%/) || [])[1];
             const decimal = (stdout.match(/Volume:\s*(\d+(?:\.\d+)?)/) || [])[1];
@@ -232,7 +239,10 @@
 
     Shortcuts.on('volume-up', () => adjustVolume(5));
     Shortcuts.on('volume-down', () => adjustVolume(-5));
-    Shortcuts.on('mute', () => exec(TOGGLE_MUTE_COMMAND, () => showVolumeOSD(0)));
+    Shortcuts.on('mute', () => {
+        if (WINV) { WINV.toggleMute(); return; }
+        exec(TOGGLE_MUTE_COMMAND, () => showVolumeOSD(0));
+    });
 
     // Watch the audio server so changes made by media keys, another application or the system
     // mixer show the OSD. `pactl subscribe` prints one line per event for EVERY object (every
@@ -283,6 +293,37 @@
         else if (!on && volumePoll) { clearInterval(volumePoll); volumePoll = null; }
     }
     function startVolumeMonitor() {
+        if (WINV) {
+            if (WINV._osdHooked) return;
+            WINV._osdHooked = true;
+            let first = true;
+            WINV.on('change', (st) => {
+                const shown = st.muted ? 0 : st.volume;
+                if (first) { first = false; lastObservedVolume = shown; return; }   // initial read: no OSD
+                if (shown === lastObservedVolume) return;
+                lastObservedVolume = shown;
+                showVolumeOSD(shown);
+            });
+            WINV.start();
+            return;
+        }
+        // GNOME: gnome-settings-daemon handles the volume keys and asks the Shell to draw its OSD;
+        // the Elve extension forwards that request, so show ours (works whatever the audio server).
+        if (!window.__elveOsdHooked) {
+            window.__elveOsdHooked = true;
+            const hook = setInterval(() => {
+                const comp = window.__elveCompositor;
+                if (!comp || !comp.on) return;
+                clearInterval(hook);
+                comp.on('osd', ({ icon, level }) => {
+                    if (!/audio-volume/.test(icon || '')) return;
+                    const shown = /muted/.test(icon) ? 0 : Math.round((Number(level) || 0) * 100);
+                    if (Date.now() < ownChangeUntil) return;
+                    lastObservedVolume = shown;
+                    showVolumeOSD(shown);
+                });
+            }, 500);
+        }
         if (volumeMonitor || volumeMonitorRetry) return;
         let monitor;
         try {

@@ -48,7 +48,7 @@
     let binDir = path.join(dir, 'native', 'bin');
     if (packaged) {
         try {
-            const stable = path.join(process.env.XDG_DATA_HOME || path.join(process.env.HOME || '', '.local', 'share'), 'elve', 'bin');
+            const stable = path.join(process.env.XDG_DATA_HOME || path.join(process.env.HOME || process.env.USERPROFILE || '', '.local', 'share'), 'elve', 'bin');
             fs.mkdirSync(stable, { recursive: true });
             for (const name of fs.readdirSync(binDir)) {
                 const from = path.join(binDir, name), to = path.join(stable, name);
@@ -63,6 +63,7 @@
     // Calls back with the absolute path of a native helper, building it first if it
     // is missing. callback(error, binaryPath)
     function ensureNative(name, callback) {
+        if (process.platform === 'win32') return callback(new Error('native helpers are Linux-only'), '');
         const binary = path.join(binDir, name);
         // Prebuilt binaries ship in native/bin; only build when one is missing, so a machine
         // without gcc / wayland headers still works.

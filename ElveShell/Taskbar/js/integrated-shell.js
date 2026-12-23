@@ -6,11 +6,22 @@ const createCompositorBackend = require('./compositor/compositor-backend');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
+// Windows edition (win/*.js, loaded by win/platform.js). null on every other platform.
+const WIN = window.ELVE_WIN || null;
+// Open a folder in the platform file manager.
+window.openFolder = window.openFolder || function (dir) {
+    try {
+        if (WIN) return WIN.apps.openPath(dir);
+        require('child_process').execFile('xdg-open', [dir], () => {});
+        return true;
+    } catch (_) { return false; }
+};
 const zlib = require('zlib');
 
 console.log('[Shell] Initializing integrated shell...');
 
 const labwcClient = createCompositorBackend();
+window.__elveCompositor = labwcClient;
 const barAppsElement  = document.getElementById('barAppsID');
 const trayIconsElement = document.getElementById('trayIconsID');
 
@@ -329,6 +340,7 @@ function startElveService(dbus) {
 }
 
 async function startStatusNotifierWatcher() {
+    if (WIN) return;   // D-Bus tray / notification services are Linux-only
     let dbus;
     try { dbus = require('dbus-next'); } catch (_) { return; }
     try {
@@ -548,7 +560,30 @@ function applyTaskbarOrder() {
         if (!used.has(index)) ordered.push(element);
     });
     ordered.forEach(element => barAppsElement.appendChild(element));
+    centerAppMenuButton();
 }
+
+// The launcher always sits in the middle of the icons: n icons -> after ceil(n/2) of them
+// (5 apps -> 3 before it, 6 apps -> 3 before it).
+let _centerQueued = false;
+function centerAppMenuButton() {
+    const launcher = document.getElementById('appMenuButtonID');
+    if (!launcher || launcher.parentElement !== barAppsElement) return;
+    const kids = Array.from(barAppsElement.children);
+    const others = kids.filter(el => el !== launcher && el.getClientRects().length > 0);
+    const want = Math.ceil(others.length / 2);
+    const before = kids.slice(0, kids.indexOf(launcher)).filter(el => others.includes(el)).length;
+    if (before === want) return;
+    const ref = others[want] || null;
+    barAppsElement.insertBefore(launcher, ref);
+}
+function queueCenterAppMenu() {
+    if (_centerQueued) return;
+    _centerQueued = true;
+    requestAnimationFrame(() => { _centerQueued = false; try { centerAppMenuButton(); } catch (_) {} });
+}
+new MutationObserver(queueCenterAppMenu).observe(barAppsElement, { childList: true });
+window.addEventListener('load', queueCenterAppMenu);
 
 // ─── Connect ──────────────────────────────────────────────────────────────────
 // Claim the SNI watcher before the KWin backend can stop plasmashell. This
@@ -696,11 +731,22 @@ function scheduleHideThumb(thumbContainer) {
 
 // ─── Desktop file / icon scanning ────────────────────────────────────────────
 function scanDesktopFiles() {
-    const dirs = [
+    if (WIN) {
+        const load = (list) => { list.forEach(info => { desktopFileCache[info.id] = info; }); };
+        load(WIN.apps.scan());
+        WIN.apps.refresh((list) => { load(list); try { window.dispatchEvent(new Event('elve-apps-updated')); } catch (_) {} });
+        console.log('[Shell] Cached', Object.keys(desktopFileCache).length, 'Windows apps');
+        return;
+    }
+    const dirs = window.elveDesktopDirs ? window.elveDesktopDirs() : [
         '/usr/share/applications',
         '/usr/local/share/applications',
         path.join(process.env.HOME, '.local/share/applications')
     ];
+    if (!window.__elveDesktopWatch && window.elveWatchDesktopDirs) {
+        window.__elveDesktopWatch = true;
+        window.elveWatchDesktopDirs(() => { scanDesktopFiles(); try { window.dispatchEvent(new Event('elve-apps-updated')); } catch (_) {} });
+    }
     dirs.forEach(dir => {
         if (!fs.existsSync(dir)) return;
         try {
@@ -834,6 +880,7 @@ function iconSrc(p) {
     if (!p) return '/icons/testWindow.png';
     // '/icons/…' is the shell's own icon folder (served from the app root), not a system path.
     if (p.startsWith('/icons/')) return p;
+    if (/^[A-Za-z]:[\\/]/.test(p)) return 'file:///' + p.replace(/\\/g, '/');   // Windows path
     return p.startsWith('/') ? 'file://' + p : p;
 }
 
@@ -916,6 +963,7 @@ function buildLaunchCommand(app, desktopInfo, options = {}) {
 // sandbox error are retried once with --no-sandbox.
 function launchDetachedCommand(command, allowRetry = true) {
     if (!command) return false;
+    if (WIN) return WIN.launchCommand(command);
     try {
         const startedAt = Date.now();
         let stderrTail = '';
@@ -955,6 +1003,14 @@ function launchAppDescriptor(app, options = {}) {
             labwcClient.focusWindow(existingId);
         }
         break;
+    }
+
+    if (WIN) {
+        const info = app.customCommand ? null : findDesktopInfoForApp(app);
+        if (info) { if (WIN.apps.launch(info, options.files)) return; }
+        const cmd = app.customCommand || app.exec || '';
+        if (cmd) launchDetachedCommand(cmd);
+        return;
     }
 
     const desktopInfo = app.customCommand ? null : findDesktopInfoForApp(app);
@@ -1618,7 +1674,7 @@ function resolvePinnedLocation(pinnedApp) {
         let bin = String((info && info.exec) || pinnedApp.exec || '').replace(/%[a-zA-Z]/g, '').trim().split(/\s+/)[0];
         if (!bin) return null;
         if (!path.isAbsolute(bin)) {
-            const found = require('child_process').spawnSync('which', [bin], { encoding: 'utf8' }).stdout.trim();
+            const found = require('child_process').spawnSync(WIN ? 'where' : 'which', [bin], { encoding: 'utf8' }).stdout.trim().split(/\r?\n/)[0];
             if (!found) return null;
             bin = found;
         }
@@ -1631,12 +1687,12 @@ function showPinContextMenu(e, pinnedIdx) {
     removeExistingMenus();
     const menu = makeMenuEl(e.clientX, e.clientY - 160, e);
     const pinnedApp = pinnedApps[pinnedIdx];
-    addMenuItem(menu, '▣  New window', () => {
+    addMenuItem(menu, 'New window', () => {
         launchAppDescriptor(pinnedApp, { newWindow: true });
         menu.remove();
     });
-    addMenuItem(menu, '✏️  Edit pin…', () => { openEditPinDialog(pinnedIdx); menu.remove(); });
-    addMenuItem(menu, '📌  Unpin',     () => { 
+    addMenuItem(menu, 'Edit pin…', () => { openEditPinDialog(pinnedIdx); menu.remove(); });
+    addMenuItem(menu, 'Unpin',     () => { 
         pinnedApps.splice(pinnedIdx, 1); 
         savePinned(); 
         renderPinnedApps(); 
@@ -1646,8 +1702,8 @@ function showPinContextMenu(e, pinnedIdx) {
     const location = resolvePinnedLocation(pinnedApp);
     if (location) {
         addMenuSep(menu);
-        addMenuItem(menu, '📂  Open file location', () => {
-            require('child_process').execFile('xdg-open', [location], () => {});
+        addMenuItem(menu, 'Open file location', () => {
+            window.openFolder(location);
             menu.remove();
         });
     }
@@ -1666,7 +1722,7 @@ function showGroupContextMenu(e, appId) {
     group.windowIds.forEach(windowId => {
         const winData = labwcClient.windows.get(windowId);
         if (winData) {
-            addMenuItem(menu, `Focus: ${winData.title || 'Window'}`, () => {
+            addMenuItem(menu, `${winData.title || 'Window'}`, () => {
                 exitShowDesktop();
                 labwcClient.focusWindow(windowId);
                 menu.remove();
@@ -1690,7 +1746,7 @@ function showGroupContextMenu(e, appId) {
         exec: launchInfo?.exec || firstWin?.exec || appId,
         args: ''
     };
-    addMenuItem(menu, '▣  New window', () => {
+    addMenuItem(menu, 'New window', () => {
         exitShowDesktop();
         launchAppDescriptor(newWindowDescriptor, { newWindow: true });
         menu.remove();
@@ -1700,7 +1756,7 @@ function showGroupContextMenu(e, appId) {
     const isPinned = isPinnedApp(appId);
     
     if (!isPinned) {
-        addMenuItem(menu, '📌  Pin to taskbar', () => {
+        addMenuItem(menu, 'Pin to taskbar', () => {
             const iconPath = getIconForApp(appId);
             const firstWinId = Array.from(group.windowIds)[0];
             const winData    = labwcClient.windows.get(firstWinId);
@@ -1740,7 +1796,7 @@ function showGroupContextMenu(e, appId) {
             menu.remove();
         });
     } else {
-        addMenuItem(menu, '📌  Unpin from taskbar', () => {
+        addMenuItem(menu, 'Unpin from taskbar', () => {
             const targetKey = normalizeAppKey(appId);
             pinnedApps = pinnedApps.filter((p) =>
                 normalizeAppKey(getPinnedIdentity(p)) !== targetKey
@@ -1751,14 +1807,6 @@ function showGroupContextMenu(e, appId) {
         });
     }
     
-    addMenuSep(menu);
-    
-    // Close all
-    addMenuItem(menu, 'Close all', () => { 
-        group.windowIds.forEach(winId => labwcClient.closeWindow(winId));
-        menu.remove(); 
-    }, '#ff6b6b');
-
     // ── Open file location ─────────────────────────────────────────────────
     // Prefer the .desktop file's directory; fall back to the running binary.
     const desktopInfo = desktopFileCache[appId] ||
@@ -1771,11 +1819,11 @@ function showGroupContextMenu(e, appId) {
         const cleanExec = (desktopInfo.exec || '').replace(/%[a-zA-Z]/g, '').trim();
         const execBin   = cleanExec.split(' ')[0];
         addMenuSep(menu);
-        addMenuItem(menu, '📂  Open file location', () => {
+        addMenuItem(menu, 'Open file location', () => {
             const dir = desktopInfo.filePath
                 ? require('path').dirname(desktopInfo.filePath)
                 : require('path').dirname(execBin);
-            require('child_process').exec(`xdg-open "${dir.replace(/"/g, '\\"')}"`, () => {});
+            window.openFolder(dir);
             menu.remove();
         });
     } else {
@@ -1784,16 +1832,25 @@ function showGroupContextMenu(e, appId) {
         const winData    = firstWinId ? labwcClient.windows.get(firstWinId) : null;
         if (winData && winData.pid) {
             try {
-                const exePath = require('fs').readlinkSync(`/proc/${winData.pid}/exe`);
+                const exePath = WIN ? winData.exe : require('fs').readlinkSync(`/proc/${winData.pid}/exe`);
+                if (!exePath) throw new Error('unknown executable');
                 const dir     = require('path').dirname(exePath);
                 addMenuSep(menu);
-                addMenuItem(menu, '📂  Open file location', () => {
-                    require('child_process').exec(`xdg-open "${dir.replace(/"/g, '\\"')}"`, () => {});
+                addMenuItem(menu, 'Open file location', () => {
+                    window.openFolder(dir);
                     menu.remove();
                 });
             } catch (_) {}
         }
     }
+
+
+    addMenuSep(menu);
+    // Close all
+    addMenuItem(menu, 'Close all', () => { 
+        group.windowIds.forEach(winId => labwcClient.closeWindow(winId));
+        menu.remove(); 
+    }, '#ff6b6b');
 
     document.body.appendChild(menu);
     delayedOutsideClose(menu);
@@ -1847,7 +1904,6 @@ function openEditPinDialog(idx) {
         picker.addEventListener('cancel', restoreDialog, { once: true });
         window.addEventListener('focus', restoreAfterPicker, { once: true });
         picker.click();
-        overlay.style.display = 'none';
     };
     overlay.querySelector('#epChooseExec').onclick = () => openPinPicker(overlay.querySelector('#epExecPicker'));
     overlay.querySelector('#epChooseIcon').onclick = () => openPinPicker(overlay.querySelector('#epIconPicker'));
@@ -1953,7 +2009,12 @@ function delayedOutsideClose(menu) {
 // The taskbar is click-through outside its hit regions, so an outside click
 // may focus the application underneath without producing a DOM click here.
 // Losing shell focus is the corresponding reliable dismissal signal.
-window.addEventListener('blur', removeExistingMenus);
+window.addEventListener('blur', () => {
+    // Menus close on blur; the edit-pin dialog must not (its file picker steals focus).
+    document.querySelectorAll('.shell-ctx-menu').forEach((menu) => {
+        if (typeof menu._closeMenu === 'function') menu._closeMenu(); else menu.remove();
+    });
+});
 
 // ─── Tray ─────────────────────────────────────────────────────────────────────
 // #trayIconsID shows the visible icons followed by a chevron. The chevron opens a
@@ -2106,6 +2167,7 @@ function onNetworkEvent() {
     internetEventTimer = setTimeout(checkInternet, 400);   // let the new route settle
 }
 function watchNetworkEvents() {
+    if (WIN) return;   // nmcli does not exist on Windows; checkInternet() polling is enough
     try {
         const monitor = spawn('nmcli', ['monitor'], { stdio: ['ignore', 'pipe', 'ignore'] });
         monitor.stdout.on('data', onNetworkEvent);
@@ -2135,6 +2197,10 @@ renderTrayIcons();
 // ─── Sortable.js integration ─────────────────────────────────────────────────
 if (typeof Sortable !== 'undefined') {
     new Sortable(barAppsElement, {
+        // JS-driven dragging: native HTML5 drag-and-drop swallows the first click on Wayland/GNOME.
+        filter: '#appMenuButtonID',   // the launcher is always centred, not draggable
+        forceFallback: true,
+        fallbackTolerance: 4,
         animation: 200,
         ghostClass: 'blue-background-class',
         onEnd: function() {

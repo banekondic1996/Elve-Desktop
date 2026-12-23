@@ -6,6 +6,8 @@
     <title>Application Launcher</title>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap');
+        html, body, body * { -webkit-user-select: none; user-select: none; }
+        input, textarea { -webkit-user-select: text !important; user-select: text !important; }
 
         * {
             margin: 0;
@@ -473,6 +475,8 @@
         <div class="submenu-grid" id="submenuGrid"></div>
     </div>
 
+    <script src="win/platform.js"></script>
+    <script src="js/desktop-dirs.js"></script>
     <script>
         const fs = require('fs');
         const path = require('path');
@@ -487,7 +491,7 @@
             const avatar = document.getElementById('userAvatar');
             nameEl.textContent = username;
             // Full name from the passwd GECOS field, when there is one.
-            exec(`getent passwd ${JSON.stringify(username)}`, (error, stdout) => {
+            if (!window.ELVE_WIN) exec(`getent passwd ${JSON.stringify(username)}`, (error, stdout) => {
                 const full = !error && String(stdout).split(':')[4];
                 const first = full ? full.split(',')[0].trim() : '';
                 if (first) { nameEl.textContent = first; nameEl.title = username; }
@@ -611,11 +615,29 @@
         let categoryRenderedElements = {};
 
         // Scan desktop files and build cache
+        // Windows edition: Start Menu shortcuts and Store apps come from win/apps.js.
+        function scanWindowsApps() {
+            const build = (list) => {
+                allApps = []; appsByCategory = {}; categoryRenderedElements = {};
+                list.forEach(info => {
+                    const app = { id: info.id, filePath: info.filePath, name: info.name, exec: info.exec, icon: info.icon,
+                        iconPath: info.iconPath, categories: [], noDisplay: false, terminal: false, isPinned: false };
+                    allApps.push(app);
+                    (appsByCategory['Other'] = appsByCategory['Other'] || []).push(app);
+                });
+                allApps.sort((a, b) => a.name.localeCompare(b.name));
+                preRenderAllCategories(); renderCategories(); filterAndRender();
+            };
+            build(window.ELVE_WIN.apps.scan());
+            window.ELVE_WIN.apps.refresh(build);
+        }
+
         function scanDesktopFiles() {
+            if (window.ELVE_WIN) return scanWindowsApps();
             console.log('[AppMenu] Scanning desktop files...');
             const startTime = Date.now();
             
-            const dirs = [
+            const dirs = window.elveDesktopDirs ? window.elveDesktopDirs() : [
                 '/usr/share/applications',
                 '/usr/local/share/applications',
                 path.join(process.env.HOME, '.local/share/applications')
@@ -631,6 +653,9 @@
                         
                         const app = parseDesktopFile(path.join(dir, file));
                         if (app && app.name && app.exec && !app.noDisplay) {
+                            // Same .desktop file name in several directories: the later one wins, once.
+                            const dup = allApps.findIndex(a => a.filePath && path.basename(a.filePath) === file);
+                            if (dup >= 0) allApps.splice(dup, 1);
                             allApps.push(app);
                             
                             // Add to category cache
@@ -997,7 +1022,7 @@
             
             if (app.iconPath && fs.existsSync(app.iconPath)) {
                 const img = document.createElement('img');
-                img.src = 'file://' + app.iconPath;
+                img.src = /^[A-Za-z]:/.test(app.iconPath) ? 'file:///' + app.iconPath.replace(/\\/g, '/') : 'file://' + app.iconPath;
                 img.onerror = () => {
                     iconDiv.innerHTML = '';
                     const fallback = document.createElement('div');
@@ -1060,7 +1085,9 @@
                 }
             });
 
-            if (!dispatched) {
+            if (!dispatched && window.ELVE_WIN) {
+                window.ELVE_WIN.apps.launch({ kind: app.kind, lnk: app.filePath, target: '', aumid: '' });
+            } else if (!dispatched) {
                 // gtk-launch is the primary; cleaned exec is the fallback.
                 let command = `gtk-launch "${String(app.id || '').replace(/"/g, '\\"')}"`;
                 exec(command, (gtkErr) => {
@@ -1289,6 +1316,13 @@
 
         // Initialize
         scanDesktopFiles();
+        // New app installed / removed (apt, snap, flatpak): rescan and redraw the menu.
+        if (window.elveWatchDesktopDirs) window.elveWatchDesktopDirs(() => {
+            try {
+                allApps = []; appsByCategory = {}; categoryRenderedElements = {};
+                scanDesktopFiles();
+            } catch (e) { console.warn('[AppMenu] rescan failed:', e.message); }
+        });
 
         
     </script>

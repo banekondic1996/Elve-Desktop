@@ -64,7 +64,7 @@
     });
 
     // ── Data ────────────────────────────────────────────────────────────────
-    const appDirs = [
+    const appDirs = window.elveDesktopDirs ? window.elveDesktopDirs() : [
         '/usr/share/applications',
         '/usr/local/share/applications',
         path.join(process.env.HOME || '', '.local/share/applications'),
@@ -78,6 +78,11 @@
     }
 
     function findApps(term) {
+        if (window.ELVE_WIN) {
+            return window.ELVE_WIN.apps.scan()
+                .filter(a => a.name.toLowerCase().includes(term))
+                .slice(0, 6).map(a => ({ name: a.name, exec: a.exec, id: a.id, icon: a.iconPath, info: a }));
+        }
         const results = [];
         const seen = new Set();
         for (const dir of appDirs) {
@@ -105,6 +110,7 @@
             const resolved = window.findIconPath?.(icon);
             if (resolved) return `file://${resolved}`;
         } catch (_) {}
+        if (/^[A-Za-z]:[\\/]/.test(icon)) return 'file:///' + icon.replace(/\\/g, '/');
         return icon.startsWith('/') ? `file://${icon}` : null;
     }
 
@@ -121,11 +127,19 @@
             label: app.name,
             sub: app.exec,
             action: () => {
-                window.launchShellCommand(`gtk-launch ${JSON.stringify(app.id)} 2>/dev/null || ${app.exec}`);
+                if (window.ELVE_WIN) window.ELVE_WIN.apps.launch(app.info);
+                else window.launchShellCommand(`gtk-launch ${JSON.stringify(app.id)} 2>/dev/null || ${app.exec}`);
                 close();
             }
         })));
 
+        if (window.ELVE_WIN) {   // file search: PowerShell over the user profile (Windows Search index not required)
+            const safe = term.replace(/[\[\]*?`'"$]/g, '');
+            if (!safe) return;
+            window.ELVE_WIN.system.ps(`Get-ChildItem -LiteralPath $env:USERPROFILE -Recurse -Depth 4 -ErrorAction SilentlyContinue -Filter '*${safe}*' | Select-Object -First 12 -ExpandProperty FullName`,
+                (_e, out) => { if (!search.aborted) showFiles(out); });
+            return;
+        }
         // Terms are passed as argv (no shell), so they cannot inject commands.
         execFile('locate', ['-i', '-l', '15', '--', term], { timeout: 4000 }, (error, stdout) => {
             if (search.aborted) return;
@@ -138,13 +152,16 @@
         });
 
         function showFiles(output) {
-            const files = String(output || '').split('\n').filter(Boolean).slice(0, 12);
+            const files = String(output || '').split(/\r?\n/).filter(Boolean).slice(0, 12);
             if (!files.length) return;
             addSection('Files', files.map(file => ({
                 icon: null,
                 label: path.basename(file),
                 sub: path.dirname(file),
-                action: () => { execFile('xdg-open', [file], { env: window.cleanEnv() }, () => {}); close(); }
+                action: () => {
+                    if (window.ELVE_WIN) window.ELVE_WIN.apps.openPath(file); else execFile('xdg-open', [file], { env: window.cleanEnv() }, () => {});
+                    close();
+                }
             })));
         }
     }

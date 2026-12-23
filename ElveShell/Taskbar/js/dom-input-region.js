@@ -94,7 +94,7 @@
     // Template panels render their contents in Shadow DOM, which the regular
     // document walk cannot inspect. Treat each visible panel host as one hit
     // target so its full interactive surface stays in the native input region.
-    if (el.id === 'calendarID' || el.id === 'controlCenterID') return true;
+    if (el.id === 'calendarID' || el.id === 'controlCenterID' || el.id === 'sideBarID') return true;
 
     const backgroundColor = String(style.backgroundColor || '').trim().toLowerCase();
     const transparentBackground = backgroundColor === 'transparent'

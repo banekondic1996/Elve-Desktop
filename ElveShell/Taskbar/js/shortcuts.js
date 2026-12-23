@@ -123,6 +123,12 @@
     window.cleanEnv = function () {
         const env = window.ELVE && window.ELVE.waylandEnv ? window.ELVE.waylandEnv() : Object.assign({}, process.env);
         delete env.__ELVE_WAYLAND_CANDIDATES;
+        // gtk-launch and friends only see apps from XDG_DATA_DIRS: add Snap and Flatpak exports.
+        if (process.platform !== 'win32') {
+            const have = String(env.XDG_DATA_DIRS || '/usr/local/share:/usr/share').split(':');
+            ['/var/lib/snapd/desktop', '/var/lib/flatpak/exports/share'].forEach(d => { if (!have.includes(d)) have.push(d); });
+            env.XDG_DATA_DIRS = have.join(':');
+        }
         for (const name of Object.keys(env)) {
             if (/^(ELECTRON_|NW_|CHROME_|VSCODE_|GIO_LAUNCHED_DESKTOP_FILE|BAMF_DESKTOP_FILE_HINT)/.test(name)) delete env[name];
         }

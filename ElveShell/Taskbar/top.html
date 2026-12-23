@@ -5,6 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>top</title>
     <link rel="stylesheet" href="styles.css">
+      <script src="win/platform.js"></script>
+      <script src="js/desktop-dirs.js"></script>
+      <script src="js/click-debug.js"></script>
+      <script src="js/wl-color-picker.js"></script>
       <script src="js/input-region-backend.js"></script>
       <script src="js/dom-input-region.js"></script>
     <style>
@@ -27,7 +31,10 @@
 <div id="controlCenterID" class="hide embedded-template-panel" style="position:absolute;z-index:10000;width:380px;height:470px;bottom:75px;display:block;border-radius:18px;overflow:hidden;"></div>
 <template id="calendarTemplate" data-source="calendar/calendar.html"></template>
 <template id="controlCenterTemplate" data-source="controlCenter/controlCenter.html"></template>
-<!-- The sidebar is intentionally created only while it is open. -->
+<!-- Edgy sidebar: a template panel like the calendar (not a webview). Only this box takes input. -->
+<div id="sideBarID" class="hide embedded-template-panel" style="position:absolute;z-index:10000;width:470px;height:560px;display:block;border-radius:18px;overflow:hidden;"></div>
+<div id="edgyHoverID" title="Edgy" style="position:fixed;right:0;bottom:20%;width:16px;height:70px;border-radius:8px 0 0 8px;background:rgba(150,150,160,.15);z-index:9999;"></div>
+<template id="sideBarTemplate" data-source="edgy/edgy-panel.html"></template>
 <!--    ---------Embedded panels END-------------------------------------------------- -->
 
 <script>
@@ -109,6 +116,7 @@
         const parsed = new DOMParser().parseFromString(source, 'text/html');
         const sourceDir = path.dirname(sourceFile);
         parsed.body.querySelectorAll('[src]').forEach(node => {
+            if (node.tagName === 'SCRIPT') return;   // script files are inlined below, keep their relative src
             const value = node.getAttribute('src');
             if (value && !/^(?:[a-z]+:|\/)/i.test(value)) {
                 node.setAttribute('src', `file://${path.resolve(sourceDir, value)}`);
@@ -137,7 +145,7 @@
     function mountEmbeddedPanel(panelId) {
         if (embeddedPanels.has(panelId)) return embeddedPanels.get(panelId);
         const root = document.getElementById(panelId);
-        const templateId = { controlCenterID: 'controlCenterTemplate', calendarID: 'calendarTemplate' }[panelId];
+        const templateId = { controlCenterID: 'controlCenterTemplate', calendarID: 'calendarTemplate', sideBarID: 'sideBarTemplate' }[panelId];
         const template = templateId && document.getElementById(templateId);
         if (!template) return null;   // not a shadow-DOM panel (the app menu is an iframe)
         if (!root || !template) return null;
@@ -197,6 +205,12 @@
     hostWindow.notifyPanelShown = (panelId) => {
         try { embeddedPanels.get(panelId)?.window.onPanelShow?.(); } catch (error) { console.warn('[Shell] onPanelShow failed:', error); }
     };
+    hostWindow.notifyPanelCall = (panelId, fn) => {
+        try { embeddedPanels.get(panelId)?.window[fn]?.(); } catch (error) { console.warn('[Shell] panel call failed:', fn, error); }
+    };
+    hostWindow.notifyPanelHidden = (panelId) => {
+        try { embeddedPanels.get(panelId)?.window.onPanelHide?.(); } catch (error) { console.warn('[Shell] onPanelHide failed:', error); }
+    };
     hostWindow.applyEmbeddedPanelDarkMode = (record, dark) => {
         if (!record?.root || !record?.shadow) return;
         const lightVars = record.root.id === 'controlCenterID' ? {
@@ -242,7 +256,7 @@
     <div id="trayIconsID" class="color darkMode"></div>
     <!-- The button carries the background; only the (transparent) image is inverted. -->
     <div class="taskbutton color" oncontextmenu="openSettings()" onclick="openControlCenter(event);"><img class="darkMode" src="/icons/toggle.png"></div>
-    <div class="taskbutton color" onclick="openSideBar()"><img class="darkMode" src="/icons/sidebar.png"></div>
+    <div id="edgyToggleBtn" class="taskbutton color" title="Edgy sidebar: click to enable/disable" onclick="toggleEdgy(event)"><img class="darkMode" src="/icons/sidebar.png"></div>
     <div class="taskbutton color" onclick="openSearch();"><img class="darkMode" src="/icons/search.png"></div>
         <div id="barAppsID" style="display: flex;align-items: center;margin:auto;height: 100%;">
         <div id="appMenuButtonID" data-taskbar-order-id="app-menu" class='taskbutton color darkMode' onmouseleave="" onclick="openAppMenu(event)"><img src="/icons/apps.png" class="darkMode" onclick='' style='height:100%;width:100%'></div>
@@ -563,11 +577,18 @@
                     try {
                         const screens = nw.Screen.screens || [];
                         const primary = screens.find(s => s.isBuiltIn) || screens[0];
-                        if (primary && primary.bounds && primary.bounds.width > 0) return primary.bounds;
+                        // nw.Screen can be stale on Wayland: trust the live window.screen size when they differ.
+                        const live = window.screen;
+                        if (primary && primary.bounds && primary.bounds.width > 0 &&
+                            (!live || (primary.bounds.width === live.width && primary.bounds.height === live.height))) return primary.bounds;
+                        if (live && live.width) return { x: 0, y: 0, width: live.width, height: live.height };
                     } catch (_) {}
                     return { x: 0, y: 0, width: window.screen?.width || 1920, height: window.screen?.height || 1080 };
                 };
+                const onGnome = process.env.ELVE_COMPOSITOR === 'mutter' || /gnome/i.test(process.env.XDG_CURRENT_DESKTOP || '');
                 const fitToScreen = () => {
+                    // GNOME: a maximized window follows the monitor by itself; moveTo/resizeTo would un-maximize it.
+                    if (onGnome) return;   // GNOME: the shell extension fits this window (a maximized window loses always-on-top)
                     const b = screenBounds();
                     try {
                         if (win.x !== b.x || win.y !== b.y) win.moveTo(b.x, b.y);
@@ -576,6 +597,14 @@
                 };
                 try { nw.Screen.Init(); } catch (_) {}
                 fitToScreen();
+                // Wayland compositors do not always deliver nw.Screen events: also watch the size.
+                let lastSW = window.screen.width, lastSH = window.screen.height;
+                setInterval(() => {
+                    if (window.screen.width !== lastSW || window.screen.height !== lastSH) {
+                        lastSW = window.screen.width; lastSH = window.screen.height;
+                        fitToScreen(); [300, 1200].forEach(ms => setTimeout(fitToScreen, ms));
+                    }
+                }, 1000);
                 [250, 1000, 2500, 6000].forEach(ms => setTimeout(fitToScreen, ms));
                 try {
                     nw.Screen.on('displayBoundsChanged', () => setTimeout(fitToScreen, 200));
@@ -709,36 +738,121 @@ document.addEventListener('DOMContentLoaded', function ()
             setTaskbarResizeEnabled(taskbarResizeEnabled);
         });
             
-var sideBarOn=false;
-let sideBarElement=null;
-function createSideBarElement() {
-    const sideBar = document.createElement('webview');
-    sideBar.id = 'sideBarID';
-    sideBar.className = 'hide';
-    sideBar.setAttribute('allowtransparency', '');
-    sideBar.setAttribute('partition', 'trusted');
-    sideBar.setAttribute('allownw', '');
-    sideBar.src = '/edgy/edgy.html';
-    sideBar.style.cssText = 'position:absolute;z-index:10000;display:block;width:420px;height:calc(100% - 50px);right:2px;top:25px;background:transparent;';
-    sideBar.addEventListener('loadstop', broadcastTaskbarTheme);
-    document.body.appendChild(sideBar);
-    return sideBar;
+// ── Edgy sidebar host: placement, width, pin state and the edge hover bar ──
+const EDGY_CFG_FILE = require('path').join(process.env.HOME || '.', '.config', 'elve', 'edgy.json');
+function edgyConfig() { try { return JSON.parse(require('fs').readFileSync(EDGY_CFG_FILE, 'utf8')); } catch (_) { return {}; } }
+window.__edgyPinned = false;
+window.__edgyWidth = Number(edgyConfig().width) || 470;
+window.setEdgyPinned = (v) => { window.__edgyPinned = !!v; };
+window.setEdgyWidth = (w) => {
+    const clamped = Math.max(340, Math.min(Math.round(w), window.innerWidth - 80));
+    window.__edgyWidth = clamped;
+    placeSideBar();
+    return clamped;
+};
+window.applyEdgyHover = (color) => {
+    const c = /^#[0-9a-f]{6}$/i.test(color || '') ? color : (/^#[0-9a-f]{6}$/i.test(edgyConfig().hoverColor || '') ? edgyConfig().hoverColor : '#9696a0');
+    const n = parseInt(c.slice(1), 16);
+    const bar = document.getElementById('edgyHoverID');
+    if (bar) bar.style.background = `rgba(${n >> 16 & 255}, ${n >> 8 & 255}, ${n & 255}, 0.15)`;
+};
+window.applyEdgyHover();
+
+function placeSideBar() {
+    const el = document.getElementById('sideBarID');
+    const bar = document.getElementById('barID');
+    const r = bar ? bar.getBoundingClientRect() : { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
+    const pos = String(window.barPosition || 'bottom');
+    const gap = 14, vw = window.innerWidth, vh = window.innerHeight;
+    const w = Math.min(window.__edgyWidth || 470, vw - 20);
+    let top = gap, h, left = vw - w - gap;
+    if (pos === 'top') { top = r.bottom + gap; }
+    if (pos === 'right') left = r.left - w - gap;
+    if (pos === 'left') left = r.right + gap;
+    const bottomLimit = pos === 'bottom' ? r.top - gap : vh - gap;
+    h = Math.max(240, bottomLimit - top);
+    Object.assign(el.style, { position: 'fixed', width: w + 'px', height: h + 'px', left: Math.round(left) + 'px', top: Math.round(top) + 'px', right: 'auto', bottom: 'auto' });
 }
-function openSideBar()
-{
-    if (sideBarOn==false)
-    {
-        sideBarElement = createSideBarElement();
-        sideBarOn=true;
-        sideBarElement.classList.remove("hide");
+(function () {
+    const waitPanels = setInterval(() => {
+        if (!window.Panels) return;
+        clearInterval(waitPanels);
+        window.Panels.register('sideBarID', {
+            el: document.getElementById('sideBarID'),
+            isPinned: () => !!window.__edgyPinned,
+            close: () => {
+                window.__edgyPinned = false;
+                document.getElementById('sideBarID').classList.add('hide');
+                window.notifyPanelHidden?.('sideBarID');
+            }
+        });
+    }, 50);
+})();
+(function () {
+    let dwell = null;
+    const hb = document.getElementById('edgyHoverID');
+    const trigger = () => {
+        if (dwell || window.Panels?.isOpen('sideBarID')) return;
+        dwell = setTimeout(() => {
+            dwell = null;
+            if (window.Panels.isOpen('sideBarID')) return;
+            openSideBar({ currentTarget: hb });
+            window.__edgyScheduleLeave?.(1200);
+        }, 90);
+    };
+    ['mouseenter', 'mouseover', 'pointerenter', 'pointerover', 'pointermove', 'mousemove'].forEach(t => hb.addEventListener(t, trigger));
+    ['mouseleave', 'pointerleave'].forEach(t => hb.addEventListener(t, () => { if (dwell) { clearTimeout(dwell); dwell = null; } }));
+    // Close when the pointer leaves the sidebar (short grace so a brief slip does not close it). Not while pinned.
+    let leave = null;
+    const cancelLeave = () => { if (leave) { clearTimeout(leave); leave = null; } };
+    const scheduleLeave = (ms) => {
+        cancelLeave();
+        leave = setTimeout(() => {
+            leave = null;
+            if (!window.__edgyPinned && window.Panels.isOpen('sideBarID')) window.Panels.close('sideBarID');
+        }, typeof ms === 'number' ? ms : 450);
+    };
+    window.__edgyScheduleLeave = scheduleLeave;
+    const sb = document.getElementById('sideBarID');
+    ['mouseenter', 'pointerenter'].forEach(t => sb.addEventListener(t, cancelLeave));
+    ['mouseleave', 'pointerleave'].forEach(t => sb.addEventListener(t, () => scheduleLeave()));
+    document.addEventListener('mouseleave', () => { if (window.Panels.isOpen('sideBarID')) scheduleLeave(); });
+    window.__edgyCancelLeave = cancelLeave;
+})();
+// The taskbar icon enables/disables Edgy: disabled = no hover bar, no sidebar, no web tabs in memory.
+function edgyEnabled() { try { return localStorage.getItem('elveEdgyEnabled') !== '0'; } catch (_) { return true; } }
+function applyEdgyEnabled() {
+    const on = edgyEnabled();
+    const bar = document.getElementById('edgyHoverID');
+    if (bar) bar.style.display = on ? '' : 'none';
+    const btn = document.getElementById('edgyToggleBtn');
+    if (btn) btn.dataset.state = on ? 'on' : 'off';
+    if (!on) {
+        window.__edgyPinned = false;
+        if (window.Panels && window.Panels.isOpen('sideBarID')) window.Panels.close('sideBarID');
+        document.getElementById('sideBarID').classList.add('hide');
+        window.notifyPanelCall?.('sideBarID', 'onEdgyUnload');
     }
-    else if (sideBarOn==true)
-    {
-        /* controlWindow.window.close(); */
-        sideBarOn=false;
-        if (sideBarElement) sideBarElement.remove();
-        sideBarElement=null;
-    }
+}
+function toggleEdgy() {
+    try { localStorage.setItem('elveEdgyEnabled', edgyEnabled() ? '0' : '1'); } catch (_) {}
+    applyEdgyEnabled();
+}
+applyEdgyEnabled();
+function openSideBar(event) {
+    if (!edgyEnabled()) return false;
+    const el = document.getElementById('sideBarID');
+    if (window.Panels.isOpen('sideBarID')) { window.Panels.close('sideBarID'); return false; }
+    window.ensureEmbeddedPanel?.('sideBarID');
+    window.Panels.closeAll('sideBarID');
+    el.classList.remove('hide');
+    el.style.visibility = 'hidden';
+    placeSideBar();
+    el.style.visibility = '';
+    window.Panels.markOpened('sideBarID', event?.currentTarget || null);
+    window.notifyPanelShown?.('sideBarID');
+    window.broadcastTaskbarTheme?.();
+    return true;
 }
 var resizableBar = document.getElementById('barID');
 var barPosition = 'bottom';

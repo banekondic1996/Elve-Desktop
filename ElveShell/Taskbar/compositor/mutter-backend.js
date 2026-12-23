@@ -28,6 +28,7 @@ class MutterBackend extends EventEmitter {
             const obj = await this._bus.getProxyObject(NAME, PATH);
             this._iface = obj.getInterface(IFACE);
             this._iface.on('WindowsChanged', () => this._refresh());
+            this._iface.on('Osd', (icon, label, level) => this.emit('osd', { icon, label, level }));
             await this._iface.Attach();
             this.connected = true;
             this.emit('connected');
@@ -88,7 +89,8 @@ class MutterBackend extends EventEmitter {
             if (old.minimized !== w.minimized) this.emit('minimized', w);
             if (old.maximized !== w.maximized) this.emit('maximized', w);
         }
-        const f = list.find(w => w.focused);
+        // The taskbar/desktop surfaces take focus when clicked; that is not "the active app".
+        const f = list.find(w => w.focused && !TOP_RE.test(w.title) && !DESK_RE.test(w.title));
         if (f && f.id !== this._focus) { this._focus = f.id; this.emit('window_focused', f); this.emit('focused', f); }
         this.emit('window_list', Array.from(this.windows.values()));
     }
@@ -98,13 +100,8 @@ class MutterBackend extends EventEmitter {
         const role = TOP_RE.test(w.title) ? 'top' : DESK_RE.test(w.title) ? 'desktop' : null;
         if (!role || this._applied.get(w.id) === w.title) return;
         this._applied.set(w.id, w.title);
-        const run = async () => {
-            try {
-                await this._iface.SetLayer(w.id, role === 'top' ? 'above' : 'below');
-                await this._iface.MoveResize(w.id, m.x, m.y, m.width, m.height);
-            } catch (e) { console.warn('[mutter] role apply failed:', e.message); }
-        };
-        run();
+        // The extension pins layer and geometry (and re-fits on monitor/size changes) for a role.
+        this._iface.SetRole(w.id, role).catch(e => console.warn('[mutter] SetRole failed:', e.message));
     }
 
     _call(m, ...a) { return this._iface ? this._iface[m](...a).then(() => true, () => false) : false; }
