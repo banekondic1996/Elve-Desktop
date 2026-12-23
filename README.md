@@ -1,6 +1,6 @@
 # <img src="elvelogo.png" height="48px" width="auto"> Elve desktop
 **Elve - Desktop enviroment** for Linux, can also work on Windows, but it isn't priority to fix bugs there</br>
-Works with Kwin (KDE), labwc (buggy), Gnome (buggy)</br>
+Works with Kwin (KDE), labwc (buggy), Gnome (buggy), Microsoft Windows (buggy)</br>
 Does not work well in virtual machines </br>
 It's not finished and needs a lot of work, but I used it daily now </br>
 
