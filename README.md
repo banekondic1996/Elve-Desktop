@@ -24,7 +24,8 @@ And based on what i already have it does look better.
   Offline mode sidebar:
   <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/60073c96-d36f-4a0b-ab29-f19d5e8350ce" />
   Online mode sidebar:
-  <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/acb570d2-9114-4faf-ba0a-853e8db9d020" />
+  <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/49b16798-a0fb-4539-b977-6afbf120b1e5" />
+
 
 
 
