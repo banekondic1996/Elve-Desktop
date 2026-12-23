@@ -2,7 +2,7 @@
 **Elve - Desktop enviroment** for Linux, can also work on Windows, but it isn't priority to fix bugs there</br>
 Works with Kwin (KDE), labwc (buggy), Gnome (buggy), Microsoft Windows (buggy)</br>
 Does not work well in virtual machines </br>
-It's not finished and needs a lot of work, but I used it daily now </br>
+It's not finished and needs a lot of work, but I use it daily now </br>
 
 **Why I'm i making this?** </br>
 Well project started the day i switched to Windows 11 and it was missing small taskbar option, </br>
