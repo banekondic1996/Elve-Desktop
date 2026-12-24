@@ -5,4 +5,6 @@
 -Desktop is not loading in Windows environment (taskbar works)
 -Clipboard shortcut win+v is also typing in 'v'
 -Window preview thumbnails are not implemented
+-There's memory leak sometimes somewhere
+-Rebuild nw.js to make it more efficient for RAM
 </pre>
