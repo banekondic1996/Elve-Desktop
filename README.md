@@ -198,3 +198,5 @@ points at a path that survives restarts. Keep the AppImage at a fixed location a
 The layout button talks to `org.kde.keyboard` over D-Bus (no `gdbus` needed). If that service is
 not on the bus it reads the layout list from `~/.config/kxkbrc`, and the console shows
 `[Layout] KDE keyboard service unavailable: …` with the reason.
+
+**Project to-do and problems:** <a href="https://github.com/banekondic1996/Elve-Desktop/blob/main/TOFIX.md">link</a>
