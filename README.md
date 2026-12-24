@@ -15,26 +15,26 @@ And based on what i already have it does look better.
 
 **Important!** You have to download nw.js SDK and put it into "/node_modules/nw/nwjs" create 'nwjs' folder there, otherwise app will crash trying to open dev tools
 
-  Desktop + volume OSD:
+  **Desktop + volume OSD:**
   <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/1c966dd8-4e30-444e-93dc-1b0bb9889d51" />
-  Control center:
+  **Control center:**
   <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/6e9a7e34-7572-4967-8d5b-a0ff1ca52ba6" />
-  App menu:
+  **App menu:**
   <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/922d5a4e-dd4a-4099-b157-aa9872ff9463" />
-  Offline mode sidebar:
+  **Offline mode sidebar:**
   <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/60073c96-d36f-4a0b-ab29-f19d5e8350ce" />
-  Online mode sidebar:
+  **Online mode sidebar:**
   <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/49b16798-a0fb-4539-b977-6afbf120b1e5" />
-  Widgets:
+  **Widgets:**
   <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/0fa24c96-2239-403c-b888-b12b2abfd429" />
-  Notifications + clipboard history:
+  **Notifications + clipboard history:**
   <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/a5f8ba66-0324-441f-9c3e-ceb33c0ba8e3" />
-  Desktop page 2 + widgets moving (red tray icons are KDE overspawning screen portal bug that i had on my PC when running OBS):
+  **Desktop page 2 + widgets moving (red tray icons are KDE overspawning screen portal bug that i had on my PC when running OBS):**
   <img width="1920" height="1080" alt="elve-desktop" src="https://github.com/user-attachments/assets/8ec3bc68-266e-426e-b6dc-37d2dcfc67b1" />
 
 
 
-
+**Project to-do and problems:** <a href="https://github.com/banekondic1996/Elve-Desktop/blob/main/TOFIX.md">link</a>
 
 ---
 
@@ -198,5 +198,3 @@ points at a path that survives restarts. Keep the AppImage at a fixed location a
 The layout button talks to `org.kde.keyboard` over D-Bus (no `gdbus` needed). If that service is
 not on the bus it reads the layout list from `~/.config/kxkbrc`, and the console shows
 `[Layout] KDE keyboard service unavailable: …` with the reason.
-
-**Project to-do and problems:** <a href="https://github.com/banekondic1996/Elve-Desktop/blob/main/TOFIX.md">link</a>
