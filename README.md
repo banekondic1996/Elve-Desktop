@@ -27,6 +27,9 @@ And based on what i already have it does look better.
   <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/49b16798-a0fb-4539-b977-6afbf120b1e5" />
   Widgets:
   <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/0fa24c96-2239-403c-b888-b12b2abfd429" />
+  Notifications + clipboard history:
+  <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/a5f8ba66-0324-441f-9c3e-ceb33c0ba8e3" />
+
 
 
 
