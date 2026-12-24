@@ -29,8 +29,8 @@ And based on what i already have it does look better.
   <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/0fa24c96-2239-403c-b888-b12b2abfd429" />
   Notifications + clipboard history:
   <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/a5f8ba66-0324-441f-9c3e-ceb33c0ba8e3" />
-  Desktop page 2 + widgets moving:
-  <img width="800" height="450" alt="elve-desktop" src="https://github.com/user-attachments/assets/8ec3bc68-266e-426e-b6dc-37d2dcfc67b1" />
+  Desktop page 2 + widgets moving (red tray icons are KDE overspawning screen portal bug that i had on my PC when running OBS):
+  <img width="1920" height="1080" alt="elve-desktop" src="https://github.com/user-attachments/assets/8ec3bc68-266e-426e-b6dc-37d2dcfc67b1" />
 
 
 
