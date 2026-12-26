@@ -6,7 +6,10 @@ const os = require('os');
 const path = require('path');
 
 const root = path.resolve(__dirname, '..');
-const logDir = path.join(os.homedir(), '.cache', 'elve');
+const IS_WIN = process.platform === 'win32';
+const logDir = IS_WIN
+  ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Elve', 'logs')
+  : path.join(os.homedir(), '.cache', 'elve');
 fs.mkdirSync(logDir, { recursive: true });
 
 // The NW.js binary itself, not the npm wrapper script (the wrapper hides the real error).
@@ -60,6 +63,11 @@ function cleanEnv() {
 //   npm run start-nw -- --ozone-platform=auto|x11|wayland    (also --x11 / --wayland, or ELVE_OZONE=...)
 const wrapper = path.join(root, 'scripts', 'elve-nw');
 
+// KDE: window rules keep the Desktop below and the Taskbar above on every Plasma version.
+if (!IS_WIN && /kde|plasma/i.test(process.env.XDG_CURRENT_DESKTOP || '')) {
+  try { spawn('sh', [path.join(root, 'scripts', 'elve-kwin-rules')], { stdio: 'ignore' }); } catch (_) {}
+}
+
 // --wait: stay in the foreground until the Taskbar exits. A login session uses this, because
 // the compositor ends the session as soon as its startup command returns.
 const WAIT = process.argv.includes('--wait');
@@ -86,9 +94,12 @@ function launch(name) {
     const env = cleanEnv();
     env.ELVE_NW_REAL = nw;
     const passthrough = process.argv.slice(2).filter(a => /^--(ozone-platform=(auto|x11|wayland)|x11|wayland)$/.test(a));
-    const child = spawn(wrapper, [appPath, '--enable-logging=stderr', ...passthrough], {
-      cwd: root, detached: true, stdio: ['ignore', log, log], env
-    });
+    // Windows: no Wayland/X11 choice and no relay, so NW.js is started directly.
+    const child = IS_WIN
+      ? spawn(nw, [appPath, '--enable-logging=stderr'], { cwd: root, stdio: ['ignore', log, log], env, windowsHide: false })
+      : spawn(wrapper, [appPath, '--enable-logging=stderr', ...passthrough], {
+          cwd: root, detached: true, stdio: ['ignore', log, log], env
+        });
     child.on('error', (error) => {
       console.error(`[start-nw] ${name}: could not start "${nw}": ${error.message}`);
       console.error('[start-nw] Run "npm install" and make sure the NW.js SDK is in node_modules/nw.');
@@ -110,10 +121,50 @@ function launch(name) {
 (async () => {
   const desktopOk = await launch('Desktop');
   const taskbarOk = await launch('Taskbar');
-  if (!WAIT || !taskbarOk) return process.exit(desktopOk && taskbarOk ? 0 : 1);
-  const taskbar = children.get('Taskbar');
-  const stop = () => { for (const child of children.values()) { try { process.kill(-child.pid); } catch (_) {} } process.exit(0); };
+  if (!WAIT) return process.exit(desktopOk && taskbarOk ? 0 : 1);
+
+  let stopping = false;
+  const stop = () => {
+    stopping = true;
+    for (const child of children.values()) {
+      try {
+        if (IS_WIN) require('child_process').spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore' });
+        else process.kill(-child.pid);
+      } catch (_) {}
+    }
+    process.exit(0);
+  };
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
-  if (taskbar) taskbar.on('exit', stop);   // no taskbar, no session
+
+  // Supervisor: a crash (signal or non-zero exit) restarts the app; a clean exit of the Taskbar
+  // ends the session. More than 5 crashes within a minute is a crash loop: give up.
+  const crashes = {};
+  function crashed(name, code, signal) {
+    if (stopping) return;
+    const now = Date.now();
+    const recent = (crashes[name] = (crashes[name] || []).filter(t => now - t < 60000));
+    recent.push(now);
+    if (recent.length > 5) {
+      console.error(`[start-nw] ${name} keeps crashing (${recent.length}x in 60 s), giving up. See ${path.join(logDir, name.toLowerCase() + '.log')}`);
+      if (name === 'Taskbar') stop();
+      return;
+    }
+    console.error(`[start-nw] ${name} exited (code ${code}, signal ${signal}); restarting in 1 s`);
+    setTimeout(async () => {
+      if (stopping) return;
+      if (await launch(name)) watch(name); else crashed(name, 'early exit', null);
+    }, 1000);
+  }
+  function watch(name) {
+    const child = children.get(name);
+    if (!child) return;
+    child.on('exit', (code, signal) => {
+      if (stopping) return;
+      if (code === 0 && !signal) { if (name === 'Taskbar') stop(); return; }
+      crashed(name, code, signal);
+    });
+  }
+  if (desktopOk) watch('Desktop'); else crashed('Desktop', 'early exit', null);
+  if (taskbarOk) watch('Taskbar'); else crashed('Taskbar', 'early exit', null);
 })();

@@ -1,0 +1,32 @@
+#!/bin/sh
+# Adds KWin window rules (kwinrulesrc) for the Elve windows, matched on app_id/WM_CLASS:
+#   elve-desktop -> keep below, no border     elve-taskbar -> keep above, no border
+# Window rules work the same in every Plasma 5/6 version, unlike the scripting API.
+# Safe to run repeatedly; other rules are kept.
+KW=$(command -v kwriteconfig6 || command -v kwriteconfig5) || { echo "elve-kwin-rules: kwriteconfig not found" >&2; exit 1; }
+KR=$(command -v kreadconfig6 || command -v kreadconfig5)
+F=kwinrulesrc
+rules=$($KR --file $F --group General --key rules 2>/dev/null)
+case ",$rules," in *,elve-desktop,*) ;; *) rules="${rules:+$rules,}elve-desktop" ;; esac
+case ",$rules," in *,elve-taskbar,*) ;; *) rules="${rules:+$rules,}elve-taskbar" ;; esac
+count=$(printf '%s' "$rules" | awk -F, '{print NF}')
+$KW --file $F --group General --key rules "$rules"
+$KW --file $F --group General --key count "$count"
+rule() { # name description class prop
+  g=$1
+  $KW --file $F --group "$g" --key Description "$2"
+  $KW --file $F --group "$g" --key wmclass "$3"
+  $KW --file $F --group "$g" --key wmclasscomplete --type bool false
+  $KW --file $F --group "$g" --key wmclassmatch 1
+  $KW --file $F --group "$g" --key "$4" --type bool true
+  $KW --file $F --group "$g" --key "${4}rule" 2
+  $KW --file $F --group "$g" --key noborder --type bool true
+  $KW --file $F --group "$g" --key noborderrule 2
+}
+rule elve-desktop "Elve Desktop" elve-desktop below
+rule elve-taskbar "Elve Taskbar" elve-taskbar above
+for q in qdbus6 qdbus-qt6 qdbus qdbus-qt5; do
+  command -v $q >/dev/null 2>&1 && { $q org.kde.KWin /KWin reconfigure >/dev/null 2>&1 && break; }
+done
+dbus-send --session --dest=org.kde.KWin /KWin org.kde.KWin.reconfigure >/dev/null 2>&1 || true
+echo "elve-kwin-rules: installed"

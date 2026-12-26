@@ -29,7 +29,8 @@ is_vm() {
 }
 
 case "${ELVE_COMPOSITOR:-labwc}" in
-  kwin)  exec kwin_wayland --xwayland --exit-with-session="$START" >>"$HOME/.cache/elve/session.log" 2>&1 ;;
+  kwin)  "$ROOT/scripts/elve-kwin-rules" >>"$HOME/.cache/elve/session.log" 2>&1 || true
+         exec kwin_wayland --xwayland --exit-with-session="$START" >>"$HOME/.cache/elve/session.log" 2>&1 ;;
   mutter) exec "$ROOT/scripts/elve-gnome-session" "$START" >>"$HOME/.cache/elve/session.log" 2>&1 ;;
   *)
     # Inside a virtual machine wlroots cannot use the (virtual) GPU: use the pixman software renderer.

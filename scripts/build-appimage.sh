@@ -44,7 +44,7 @@ echo "== shell"
 cp -a "$ROOT/ElveShell" "$APPDIR/usr/lib/elve/ElveShell"
 mkdir -p "$APPDIR/usr/lib/elve/scripts"
 cp -a "$ROOT/scripts/elve-session" "$ROOT/scripts/install-session.sh" "$ROOT/scripts/elve-nw" \
-      "$ROOT/scripts/elve-labwc-config" "$ROOT/scripts/elve-gnome-session" "$APPDIR/usr/lib/elve/scripts/"
+      "$ROOT/scripts/elve-labwc-config" "$ROOT/scripts/elve-kwin-rules" "$ROOT/scripts/elve-gnome-session" "$APPDIR/usr/lib/elve/scripts/"
 mkdir -p "$APPDIR/usr/lib/elve/gnome-extension"
 cp -a "$ROOT/gnome-extension/." "$APPDIR/usr/lib/elve/gnome-extension/"
 # Build leftovers the running shell does not need.

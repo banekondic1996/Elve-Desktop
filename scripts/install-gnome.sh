@@ -6,7 +6,8 @@ SRC="$HERE/gnome-extension/elve-shell@elve"
 [ -d "$SRC" ] || SRC="$HERE/usr/lib/elve/gnome-extension/elve-shell@elve"
 DST="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/elve-shell@elve"
 mkdir -p "$DST"
-cp -f "$SRC"/* "$DST"/
+cp -rf "$SRC"/* "$DST"/
+if command -v glib-compile-schemas >/dev/null 2>&1 && [ -d "$DST/schemas" ]; then glib-compile-schemas "$DST/schemas"; fi
 if command -v gnome-extensions >/dev/null 2>&1; then
   gnome-extensions enable elve-shell@elve 2>/dev/null || true
 fi

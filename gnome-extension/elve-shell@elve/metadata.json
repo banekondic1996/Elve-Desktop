@@ -2,6 +2,15 @@
   "uuid": "elve-shell@elve",
   "name": "Elve Shell bridge",
   "description": "Exposes windows and layer control over D-Bus (org.elve.Shell) and hides the GNOME panel/overview while the Elve taskbar is attached.",
-  "shell-version": ["45", "46", "47", "48", "49"],
-  "version": 1
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50",
+    "51"
+  ],
+  "version": 2,
+  "settings-schema": "org.gnome.shell.extensions.elve-shell"
 }
