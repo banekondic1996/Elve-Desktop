@@ -6,8 +6,8 @@
 <script src="wl-color-picker.js"></script>
 <style>
 :root {
-    --accent: #4a9eff;
-    --accent-rgb: 74, 158, 255;
+    --accent: #ff0000;
+    --accent-rgb: 255, 0, 0;
     /* --accent: 175, 58, 255 */
     /* --accent-rgb: 175, 58, 255; */
 }
@@ -566,6 +566,7 @@ body.launching * { cursor: progress !important; }
         <div class="wpCustomRow">
             <input class="txtInput" type="text" id="wpCustom" placeholder="/home/user/Pictures/wall.jpg">
             <button class="wpBrowseBtn" onclick="browseWallpaper()">Browse…</button>
+            <button class="wpBrowseBtn" onclick="document.getElementById('wpCustom').value=''" title="Clear the path, then press Apply, to use the built-in wallpaper">Default</button>
         </div>
         <div class="owSep"></div>
         <div style="display:flex;flex-direction:column;gap:10px">
@@ -701,7 +702,7 @@ function saveCFG() {
 //  ACCENT COLOR — runtime change via CSS variable
 // ─────────────────────────────────────────────────────────────────────
 function setAccentColor(hex, persist = true) {
-    // hex like '#4a9eff'
+    // hex like '#ff0000'
     const r=parseInt(hex.slice(1,3),16),g=parseInt(hex.slice(3,5),16),b=parseInt(hex.slice(5,7),16);
     document.documentElement.style.setProperty('--accent', hex);
     document.documentElement.style.setProperty('--accent-rgb', `${r}, ${g}, ${b}`);
@@ -714,19 +715,26 @@ function setAccentColor(hex, persist = true) {
 }
 // Apply saved accent on load
 function applyAccentColor() {
-    setAccentColor(CFG.accentColor || '#4a9eff', false);
+    setAccentColor(CFG.accentColor || '#ff0000', false);
 }
 
 // ─────────────────────────────────────────────────────────────────────
 //  WALLPAPER
 // ─────────────────────────────────────────────────────────────────────
+function defaultWallpaperUrl() {
+    // NW.js serves the page from chrome-extension://..., so prefer the real file path.
+    try { if (typeof __dirname === 'string' && __dirname) return encodeURI('file://' + __dirname.replace(/\\/g, '/') + '/default-wallpaper.jpg'); } catch (_) {}
+    try { const p = path.join(path.dirname(decodeURIComponent(new URL(location.href).pathname)), 'default-wallpaper.jpg'); if (location.protocol === 'file:') return encodeURI('file://' + p); } catch (_) {}
+    return new URL('default-wallpaper.jpg', location.href).href;
+}
 function applyWallpaperCSS(wp) {
     const layer = document.getElementById('wallpaperLayer');
     const dimLayer = document.getElementById('wallpaperDim');
     if (!layer || !dimLayer) return;
     if (!wp) {
-        layer.style.background = '#1a1a2e';
-        layer.style.backgroundImage = 'none';
+        // Bundled default wallpaper (next to this page).
+        layer.style.background = `#05050a url('${defaultWallpaperUrl()}') no-repeat center center fixed`;
+        layer.style.backgroundSize = 'cover';
     } else {
         const url = wp.startsWith('http')||wp.startsWith('data:') ? wp : `file://${wp}`;
         layer.style.background = `url('${url}') no-repeat center center fixed`;
@@ -2689,7 +2697,7 @@ setInterval(() => refreshTaskbarGeometry(), 500);
             <div class="wSettingRow"><span>Auto-fade (30%)</span><button class="wToggle" id="togAutoFade" onclick="toggleAutoFade()"></button></div>
             <div class="wSettingRow">
                 <span>Accent Color</span>
-                <input type="color" id="accentColorPicker" value="#4a9eff"
+                <input type="color" id="accentColorPicker" value="#ff0000"
                     style="width:28px;height:20px;border:none;border-radius:4px;cursor:pointer;padding:0;background:none"
                     oninput="setAccentColor(this.value)">
             </div>
@@ -3171,7 +3179,7 @@ function drawClock(id){
     resizeClockCanvas(id);
     const ctx=c.getContext('2d'),W=c.width,H=c.height,R=Math.min(W,H)/2-3,cx=W/2,cy=H/2;
     // Get accent color from CSS variable for the seconds hand
-    const accentColor = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#4a9eff';
+    const accentColor = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#ff0000';
     const now=new Date(),hr=now.getHours()%12,mn=now.getMinutes(),sc=now.getSeconds();
     ctx.clearRect(0,0,W,H);
     ctx.beginPath();ctx.arc(cx,cy,R,0,Math.PI*2);
@@ -3695,6 +3703,22 @@ setTimeout(()=>{
             });
             mon.on('error', () => {});
             window.addEventListener('beforeunload', () => { try { mon.kill(); } catch (_) {} });
+
+            // KDE/KWin: the colour scheme lives in ~/.config/kdeglobals. Reload the same way when it changes.
+            try {
+                const fsk = require('fs'), pathk = require('path'), osk = require('os');
+                const cfgDir = process.env.XDG_CONFIG_HOME || pathk.join(osk.homedir(), '.config');
+                const scheme = () => { try { return (fsk.readFileSync(pathk.join(cfgDir, 'kdeglobals'), 'utf8').match(/^ColorScheme=(.*)$/m) || [])[1] || ''; } catch (_) { return ''; } };
+                if (fsk.existsSync(pathk.join(cfgDir, 'kdeglobals'))) {
+                    let last = scheme(), tk = null;
+                    const w = fsk.watch(cfgDir, (ev, name) => {
+                        if (name && name !== 'kdeglobals') return;
+                        clearTimeout(tk);
+                        tk = setTimeout(() => { const now = scheme(); if (now !== last) { last = now; location.reload(); } }, 700);
+                    });
+                    window.addEventListener('beforeunload', () => { try { w.close(); } catch (_) {} });
+                }
+            } catch (_) {}
         }
     } catch (_) {}
     // nw.Screen events do not fire on Wayland: watch the screen size instead.

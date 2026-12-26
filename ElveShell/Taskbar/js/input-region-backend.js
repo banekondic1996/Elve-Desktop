@@ -55,6 +55,8 @@
     return { setInputRegion: rects => native.setInputRegion(rects) };
   }
 
+  // Blur behind the input region (KWin): wanted state is kept here and sent to the relay once connected.
+  let wantBlur = false, sendBlur = () => {};
   function createWayland() {
     const ctlPath = process.env.ELVE_WL_CTL;
     if (!ctlPath || !fs.existsSync(ctlPath)) {
@@ -68,7 +70,7 @@
     function connect() {
       socket = net.createConnection(ctlPath);
       socket.setEncoding('utf8');
-      socket.on('connect', () => { connected = true; if (last !== null) socket.write(last); });
+      socket.on('connect', () => { connected = true; if (last !== null) socket.write(last); socket.write('blur ' + (wantBlur ? 'on' : 'off') + '\n'); });
       socket.on('data', d => { replies += d; if (/^err/m.test(replies)) console.warn('[Shell] wl-relay:', replies.trim()); replies = ''; });
       const drop = () => {
         connected = false; socket = null;
@@ -77,6 +79,7 @@
       socket.on('error', drop);
       socket.on('close', drop);
     }
+    sendBlur = () => { if (connected && socket) socket.write('blur ' + (wantBlur ? 'on' : 'off') + '\n'); };
     connect();
     // One-time health report, so a missing target surface is visible in the log.
     setTimeout(() => {
@@ -105,6 +108,8 @@
     // Wayland surface coordinates are logical (CSS px at 100% zoom); X11 windows are in device pixels.
     pixelRatio: platform === 'wayland' ? 1 : (window.devicePixelRatio || 1),
     startDelayMs: platform === 'wayland' ? 1500 : 4000,
+    // Blur works on native Wayland (KWin) through the relay; elsewhere it is a no-op returning false.
+    setBlur(on) { wantBlur = !!on; sendBlur(); return platform === 'wayland'; },
     createNative: () => (platform === 'wayland' ? createWayland() : createX11())
   };
   console.log(`[Shell] display platform: ${platform}, input region backend: ${window.ELVE_INPUT_REGION.kind}`);

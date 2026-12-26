@@ -261,12 +261,15 @@ async function refreshStatusNotifierItem(id) {
     try {
         const object = await statusNotifierBus.getProxyObject(item.service, item.path);
         const props = object.getInterface('org.freedesktop.DBus.Properties');
-        const [iconName, iconPixmap, title, themePath] = await Promise.all([
+        const [iconName, iconPixmap, title, themePath, sniId] = await Promise.all([
             props.Get('org.kde.StatusNotifierItem', 'IconName').catch(() => null),
             props.Get('org.kde.StatusNotifierItem', 'IconPixmap').catch(() => null),
             props.Get('org.kde.StatusNotifierItem', 'Title').catch(() => null),
-            props.Get('org.kde.StatusNotifierItem', 'IconThemePath').catch(() => null)
+            props.Get('org.kde.StatusNotifierItem', 'IconThemePath').catch(() => null),
+            props.Get('org.kde.StatusNotifierItem', 'Id').catch(() => null)
         ]);
+        // The bus name (":1.234") changes every launch; the item's Id / title is what stays the same.
+        item.key = 'sni:' + String(dbusValue(sniId) || dbusValue(title) || item.service).toLowerCase();
         item.name = String(dbusValue(title) || item.service);
         const iconIdentity = String(dbusValue(iconName) || item.service || item.name);
         item.icon = findInThemePath(dbusValue(themePath), dbusValue(iconName))
@@ -516,8 +519,33 @@ function resolveGroupId(window) {
             return getPinnedIdentity(pinned) || normalizeAppKey(candidate);
         }
     }
+    // Same application name -> same icon. An AppImage runs from /tmp/.mount_XXXX with a different
+    // executable / class than the pinned launcher, but it still calls itself "Rakuten Viber".
+    const names = windowNameKeys(window, true);
+    const nameMatch = (a) => { for (const n of names) { if (a === n || (a.length >= 5 && n.length >= 5 && (a.includes(n) || n.includes(a)))) return true; } return false; };
+    for (const pinned of pinnedApps) {
+        const pn = [nameKey(pinned.name), nameKey(getPinnedIdentity(pinned))].filter(Boolean);
+        if (pn.some(nameMatch)) return getPinnedIdentity(pinned) || candidates[0];
+    }
+    for (const [gid, group] of appGroups.entries()) {
+        if (!group.windowIds.size || !group.names) continue;
+        for (const gn of group.names) if (nameMatch(gn)) return gid;
+    }
     // No pinned match — use the best available raw id
     return candidates[0] || 'unknown';
+}
+
+function nameKey(raw) { return String(raw || '').toLowerCase().replace(/\.desktop$/, '').replace(/[^a-z0-9]/g, ''); }
+// Keys that name an application (not a document): class / app id / desktop-file name, plus the
+// window title when `withTitle` is set (it is only ever compared against app names, never other titles).
+function windowNameKeys(window, withTitle) {
+    const raw = [window.appId, window.app_id, window.class, window.resourceClass, window.resourceName, window.desktopFile, window.appName];
+    try {
+        const info = desktopFileCache[window.appId] || desktopFileCache[window.app_id] || desktopFileCache[window.class];
+        if (info && info.name) raw.push(info.name);
+    } catch (_) {}
+    if (withTitle) raw.push(window.title);
+    return new Set(raw.map(nameKey).filter(k => k && k !== 'unknown' && k.length >= 3));
 }
 
 function savePinned()  { writeJSON(pinnedFile,   pinnedApps); }
@@ -1422,6 +1450,11 @@ function addWindowToTaskbar(window) {
 
     group.windowIds.add(window.id);
     windowButtons.set(window.id, group.groupElement);
+    group.names = group.names || new Set();
+    windowNameKeys(window, false).forEach(n => group.names.add(n));
+    group.names.add(nameKey(groupId));
+    const pinnedIdx = findPinnedIndexForApp(groupId);
+    if (pinnedIdx !== -1 && pinnedApps[pinnedIdx].name) group.names.add(nameKey(pinnedApps[pinnedIdx].name));
 
     updateGroupIndicator(groupId);
     createGroupThumbnail(groupId);
@@ -2037,10 +2070,11 @@ let trayChevron = null;
 function allTrayItems() {
     return [internetItem, ...statusNotifierItems.values(), ...trayRegistry.values()];
 }
-const isTrayHidden = (item) => trayVis[item.id] === false;
+const trayKey = (item) => item.key || item.id;
+const isTrayHidden = (item) => trayVis[trayKey(item)] === false;
 
 function setTrayHidden(item, hidden) {
-    if (hidden) trayVis[item.id] = false; else delete trayVis[item.id];
+    if (hidden) trayVis[trayKey(item)] = false; else delete trayVis[trayKey(item)];
     saveTrayVis();
     renderTrayIcons();
 }
@@ -2378,6 +2412,48 @@ window.addEventListener('message', (event) => {
         }
     }
 });
+
+// ─── Drop a file on empty taskbar space: pin it as an app ─────────────────────
+// Dropping on an icon still opens the file with that app (handled by the icon itself).
+function pinDroppedFile(filePath) {
+    try {
+        const base = path.basename(filePath);
+        let entry;
+        if (/\.desktop$/i.test(base)) {
+            const info = parseDesktopFile(filePath);
+            if (!info) return false;
+            entry = { name: info.name || base, exec: info.exec, args: '', iconPath: info.iconPath || '', icon: info.iconPath || '',
+                      desktopFile: info.id, appId: info.id };
+        } else {
+            let executable = false;
+            try { executable = fs.statSync(filePath).isFile() && (fs.accessSync(filePath, fs.constants.X_OK) === undefined); } catch (_) {}
+            const exec = executable ? shellQuote(filePath) : `xdg-open ${shellQuote(filePath)}`;
+            const name = base.replace(/\.(appimage|sh|bin|x86_64)$/i, '');
+            const icon = getIconForApp(name) || '';
+            entry = { name, exec, args: '', iconPath: icon, icon, desktopFile: '', appId: '', customCommand: true };
+        }
+        const key = normalizeAppKey(entry.desktopFile || entry.exec || entry.name);
+        if (pinnedApps.some(p2 => normalizeAppKey(getPinnedIdentity(p2)) === key && p2.exec === entry.exec)) return false;
+        pinnedApps.push(entry);
+        savePinned();
+        renderPinnedApps();
+        return true;
+    } catch (error) { console.warn('[Shell] pin dropped file failed:', error.message); return false; }
+}
+(function () {
+    const bar = document.getElementById('barID');
+    if (!bar) return;
+    bar.addEventListener('dragover', (event) => {
+        if (event.dataTransfer?.types?.includes('Files')) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }
+    });
+    bar.addEventListener('drop', (event) => {
+        if (event.defaultPrevented) return;                       // an icon took it
+        const files = Array.from(event.dataTransfer?.files || []).map(f => f.path).filter(Boolean);
+        if (!files.length) return;
+        event.preventDefault();
+        files.forEach(pinDroppedFile);
+    });
+})();
 
 // ─── Panel openers ────────────────────────────────────────────────────────────
 function panelSize(id, fallbackW, fallbackH) {

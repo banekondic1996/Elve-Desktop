@@ -86,6 +86,19 @@
             padding: 8px 10px;
         }
 
+        .search-wrap { position: relative; width: 100%; }
+        .search-wrap .search-box { padding-right: 28px; }
+        .search-clear {
+            position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+            width: 18px; height: 18px; border: 0; border-radius: 50%; padding: 0;
+            display: none; align-items: center; justify-content: center;
+            background: rgba(255,255,255,.18); color: inherit; font-size: 12px; line-height: 1; cursor: pointer;
+        }
+        .search-clear.show { display: flex; }
+        .search-clear:hover { background: rgba(255,255,255,.32); }
+        body.light-theme .search-clear { background: rgba(0,0,0,.12); color: #202124; }
+        body.light-theme .search-clear:hover { background: rgba(0,0,0,.22); }
+
         .search-box:focus {
             background: rgba(255, 255, 255, 0.12);
             border-color: var(--menu-accent-border);
@@ -452,7 +465,10 @@
             <div class="category-list" id="categoryList"></div>
 
             <div class="sidebar-footer">
-                <input type="text" class="search-box" id="searchInput" placeholder="Search apps...">
+                <div class="search-wrap">
+                    <input type="text" class="search-box" id="searchInput" placeholder="Search apps...">
+                    <button type="button" class="search-clear" id="searchClear" title="Clear search" aria-label="Clear search">&#x2715;</button>
+                </div>
             </div>
         </div>
         
@@ -898,7 +914,8 @@
             item.appendChild(countSpan);
             
             // Hover switches category immediately
-            item.onmouseenter = () => selectCategory(category);
+            // While a search is active the list stays on "All Apps": hovering must not change it.
+            item.onmouseenter = () => { if (!searchQuery) selectCategory(category); };
             item.onclick = () => selectCategory(category);
             
             return item;
@@ -908,6 +925,7 @@
             currentCategory = category;
             searchQuery = '';
             document.getElementById('searchInput').value = '';
+            updateSearchClear();
             
             document.querySelectorAll('.category-item').forEach(item => {
                 item.classList.toggle('active', item.dataset.category === category);
@@ -1265,15 +1283,31 @@
         document.getElementById('searchInput').addEventListener('pointerdown', () => {
             postToHost({ action: 'requestFocus' });
         });
+        function updateSearchClear() {
+            const b = document.getElementById('searchClear');
+            if (b) b.classList.toggle('show', !!document.getElementById('searchInput').value);
+        }
         document.getElementById('searchInput').addEventListener('input', (e) => {
             searchQuery = e.target.value;
-            
-            // Switch to "All Apps" when searching
+            updateSearchClear();
+
+            // Searching always runs over "All Apps" and keeps the text the user typed.
             if (searchQuery && currentCategory !== 'all') {
-                selectCategory('all');
-            } else {
-                filterAndRender();
+                currentCategory = 'all';
+                document.querySelectorAll('.category-item').forEach(item => {
+                    item.classList.toggle('active', item.dataset.category === 'all');
+                });
+                hideSubmenu();
             }
+            filterAndRender();
+        });
+        document.getElementById('searchClear').addEventListener('pointerdown', (e) => e.preventDefault());
+        document.getElementById('searchClear').addEventListener('click', () => {
+            const input = document.getElementById('searchInput');
+            input.value = ''; searchQuery = '';
+            updateSearchClear();
+            filterAndRender();
+            input.focus();
         });
 
         // The shell calls this every time the menu opens. Search/category state
@@ -1283,6 +1317,7 @@
             const input = document.getElementById('searchInput');
             if (input) input.value = '';
             searchQuery = '';
+            updateSearchClear();
             currentCategory = 'all';
             document.querySelectorAll('.category-item').forEach(item => {
                 item.classList.toggle('active', item.dataset.category === 'all');

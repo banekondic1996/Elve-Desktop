@@ -182,6 +182,17 @@
     captureClipboard();
     setInterval(captureClipboard, 2000);
 
+    // GNOME (native Wayland): the shell extension grabs Super+V etc. and reports them over D-Bus.
+    if (!window.__elveShortcutHooked) {
+        window.__elveShortcutHooked = true;
+        const wait = setInterval(() => {
+            const comp = window.__elveCompositor;
+            if (!comp || !comp.on) return;
+            clearInterval(wait);
+            comp.on('shortcut', (id) => window.dispatchEvent(new CustomEvent('shell-global-shortcut', { detail: id })));
+        }, 500);
+    }
+
     // ── Volume OSD (same commands and behaviour as the original shell) ─────
     const osd = document.createElement('div');
     osd.id = 'volumeOSD';
@@ -204,6 +215,12 @@
     }
     function showVolumeOSD(value) {
         const v = Math.max(0, Math.min(150, Math.round(Number(value))));
+        window.__elveLastVolume = v;
+        if (window.MediaOSD && window.MediaOSD.enabled()) {        // Settings → Taskbar: media controls popup
+            osd.style.display = 'none';
+            window.MediaOSD.show(v);
+            return;
+        }
         slider.value = v;
         valueLabel.textContent = `${v}%`;
         fill.style.width = `${(v / 150) * 100}%`;
@@ -234,6 +251,7 @@
         });
     }
     slider.addEventListener('input', () => setVolume(slider.value));
+    if (window.MediaOSD) window.MediaOSD.setVolumeSetter(setVolume);
     osd.addEventListener('mouseenter', () => { hovered = true; clearTimeout(hideTimer); });
     osd.addEventListener('mouseleave', () => { hovered = false; scheduleOsdHide(); });
 

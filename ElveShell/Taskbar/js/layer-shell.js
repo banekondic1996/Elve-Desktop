@@ -66,6 +66,8 @@ window.updateLayerShellReservation = function() {
     const thickness = position === 'left' || position === 'right' ? bar.offsetWidth : bar.offsetHeight;
     // Resize permission is a UI preference; the compositor must reserve the
     // visible taskbar space in either mode.
+    // Auto-hide: while the bar is collapsed nothing is reserved.
+    if (bar.classList.contains('bar-collapsed')) return window.elveLayerShell.update(position, 1, false);
     return window.elveLayerShell.update(position, thickness, true);
 };
 window.addEventListener('load', () => setTimeout(window.updateLayerShellReservation, 120));

@@ -129,13 +129,18 @@ var EdgySys = (function () {
     }
 
     // ── Logged-in users ───────────────────────────────────────────────────
+    // `w -h`: USER TTY FROM LOGIN@ IDLE JCPU PCPU WHAT
+    function parseW(out) {
+        return String(out || '').split('\n').filter(l => l.trim()).map(l => {
+            const f = l.trim().split(/\s+/);
+            if (f.length < 7) return null;
+            return { user: f[0], tty: f[1], from: f[2] === '-' ? '' : f[2], login: f[3], idle: f[4], cpu: f[6], what: f.slice(7).join(' ') };
+        }).filter(Boolean);
+    }
     function users(cb) {
-        run('who', [], (_e, out) => {
-            const rows = out.split('\n').filter(Boolean).map(l => {
-                const m = /^(\S+)\s+(\S+)\s+(\d{4}-\d\d-\d\d\s+\d\d:\d\d)\s*(?:\((.*)\))?/.exec(l);
-                return m ? { user: m[1], tty: m[2], since: m[3], from: m[4] || '' } : null;
-            }).filter(Boolean);
-            cb(null, rows);
+        run('w', ['-h'], (err, out) => {
+            if (err && !out) return cb(err, []);
+            cb(null, parseW(out));
         });
     }
 
@@ -165,6 +170,22 @@ var EdgySys = (function () {
         return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
     }
     // Disable/enable without touching system files: a per-user copy with Hidden=true overrides them.
+    // Remove a startup entry completely. Own entries are deleted; system ones (/etc/xdg/autostart)
+    // are deleted with pkexec (polkit password prompt) after dropping any user override.
+    function removeAutostart(entry, cb) {
+        try {
+            const own = path.join(userDir(), entry.file);
+            if (entry.isUser && !entry.override) { fs.unlinkSync(own); return cb(null); }
+            try { fs.unlinkSync(own); } catch (_) {}
+            if (entry.isUser) return cb(null);
+            run('pkexec', ['rm', '-f', path.join(entry.dir, entry.file)], (err) => cb(err));
+        } catch (e) { cb(e); }
+    }
+    // Hang up a login session by tty ("pts/1", "tty2"): pkexec pkill -HUP -t <tty>
+    function killTty(tty, cb) {
+        if (!/^(pts\/\d+|tty\d+)$/.test(String(tty))) return cb(new Error('Unsupported tty: ' + tty));
+        run('pkexec', ['pkill', '-HUP', '-t', tty], (err) => cb(err && err.code !== 1 ? err : null));   // pkill exit 1 = nothing left to kill
+    }
     function setAutostart(entry, enabled) {
         const udir = userDir();
         fs.mkdirSync(udir, { recursive: true });
@@ -243,6 +264,6 @@ var EdgySys = (function () {
         return { cpu: Math.max(0, Math.min(100, cpu)), memTotal, memUsed, memPercent: memTotal ? 100 * memUsed / memTotal : 0 };
     }
 
-    return { processes, killProcess, network, connections, parseSs, totals, services, serviceAction, users, autostart, setAutostart };
+    return { removeAutostart, killTty, processes, killProcess, network, connections, parseSs, parseW, totals, services, serviceAction, users, autostart, setAutostart };
 })();
 if (typeof module !== 'undefined') module.exports = EdgySys;

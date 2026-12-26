@@ -22,6 +22,38 @@ const DBUS_INTERFACE      = DBUS_SERVICE;
 const SNAPSHOT_TIMEOUT_MS = 5000;
 const TMP_DIR             = os.tmpdir();
 
+// ─── helpers: diagnostics log and the qdbus binary (qdbus6 / qdbus-qt6 on newer distributions) ───
+const LOG_FILE = path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'elve', 'kwin.log');
+function elog(msg) {
+    try {
+        fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true });
+        fs.appendFileSync(LOG_FILE, `${new Date().toISOString()} ${msg}\n`);
+    } catch (_) {}
+}
+let _qdbus = null;
+function qdbusBin() {
+    if (_qdbus) return _qdbus;
+    for (const b of ['qdbus6', 'qdbus-qt6', 'qdbus', 'qdbus-qt5']) {
+        try { execSync(`command -v ${b}`, { stdio: 'pipe', shell: '/bin/sh' }); _qdbus = b; break; } catch (_) {}
+    }
+    if (!_qdbus) _qdbus = 'qdbus';
+    elog(`using ${_qdbus} for KWin scripting`);
+    return _qdbus;
+}
+// KWin scripting call: qdbus when present, busctl otherwise.
+function kwinScripting(method, ...args) {
+    const q = qdbusBin();
+    try {
+        return execSync([q, 'org.kde.KWin', '/Scripting', `org.kde.kwin.Scripting.${method}`, ...args.map(a => JSON.stringify(a))].join(' '),
+            { timeout: 5000, stdio: 'pipe' }).toString();
+    } catch (e) {
+        const sig = args.length ? 's'.repeat(args.length) : '';
+        const cmd = `busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting ${method} ${sig}${args.length ? ' ' + args.map(a => JSON.stringify(a)).join(' ') : ''}`;
+        try { return execSync(cmd, { timeout: 5000, stdio: 'pipe' }).toString(); }
+        catch (e2) { elog(`KWin scripting ${method} failed: ${e.message.split('\n')[0]} / ${e2.message.split('\n')[0]}`); throw e2; }
+    }
+}
+
 // ─── plasmashell ──────────────────────────────────────────────────────────────
 
 function stopPlasmaShell() {
@@ -49,26 +81,15 @@ function startPlasmaShell() {
 // ─── KWin script loader ───────────────────────────────────────────────────────
 
 function unloadScript(name) {
-    try {
-        execSync(
-            `qdbus org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript "${name}" 2>/dev/null || true`,
-            { timeout: 3000, stdio: 'pipe' }
-        );
-    } catch (_) {}
+    try { kwinScripting('unloadScript', name); } catch (_) {}
 }
 
 function loadAndRunScript(scriptPath, name) {
     if (!fs.existsSync(scriptPath))
         throw new Error('KWin script not found: ' + scriptPath);
     unloadScript(name);
-    execSync(
-        `qdbus org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "${scriptPath}" "${name}"`,
-        { timeout: 5000, stdio: 'pipe' }
-    );
-    execSync(
-        `qdbus org.kde.KWin /Scripting org.kde.kwin.Scripting.start`,
-        { timeout: 3000, stdio: 'pipe' }
-    );
+    kwinScripting('loadScript', scriptPath, name);
+    kwinScripting('start');
 }
 
 // ─── One-shot KWin scripts ────────────────────────────────────────────────────
@@ -218,6 +239,11 @@ function buildInterface(backend) {
         Hotkey(name) {
             backend.emit('global_shortcut', String(name || ''));
         }
+        Log(text) {
+            text = String(text || '');
+            elog('[script] ' + text);
+            if (text.indexOf('pinned') === 0) backend._scriptPinned = true;
+        }
         GetReservation() {
             return `${backend._reservation.edge}:${backend._reservation.size}`;
         }
@@ -232,6 +258,7 @@ function buildInterface(backend) {
         StateChanged   : { inSignature: 's', outSignature: '' },
         GeometryChanged: { inSignature: 's', outSignature: '' },
         Hotkey         : { inSignature: 's', outSignature: '' },
+        Log            : { inSignature: 's', outSignature: '' },
         GetReservation : { inSignature: '', outSignature: 's' },
     }});
 
@@ -280,6 +307,8 @@ class KWinBackend extends EventEmitter {
             }
         }
 
+        this._startPinFallback();
+
         // 3. Notify shell — listeners attach here
         this.connected = true;
         this.emit('connected');
@@ -311,7 +340,29 @@ class KWinBackend extends EventEmitter {
         }, SNAPSHOT_TIMEOUT_MS);
     }
 
+    // Safety net for the keep-above / keep-below rules: when the long-lived script has not reported that it
+    // pinned the Taskbar and Desktop windows (script not loaded, D-Bus trouble, identity set late), pin them
+    // with small one-shot scripts until it does.
+    _startPinFallback() {
+        if (this._pinTimer) return;
+        let runs = 0;
+        const code = `(function(){function n(v){return String(v||'').trim().toLowerCase();}`
+            + `var ws=workspace.windowList();for(var i=0;i<ws.length;i++){var w=ws[i];`
+            + `var names=[w.resourceClass,w.resourceName,w.desktopFileName];`
+            + `var desk=names.some(function(x){return n(x).indexOf('elve-desktop')===0;})||n(w.caption)==='desktop';`
+            + `var top=n(w.resourceClass)==='elve-taskbar'||n(w.resourceName)==='top'||/^top(\\s*[-\u2014:]|$)/.test(n(w.caption));`
+            + `if(desk){try{w.keepAbove=false;w.keepBelow=true;workspace.lowerWindow(w);}catch(e){}}`
+            + `if(top){try{w.keepAbove=true;}catch(e){}}}})();`;
+        this._pinTimer = setInterval(() => {
+            if (!this.connected) return;
+            if (this._scriptPinned && runs > 2) return;       // the script has it covered
+            if (++runs > 400) { clearInterval(this._pinTimer); this._pinTimer = null; return; }
+            runKWinSnippet('Pin', code);
+        }, 5000);
+    }
+
     disconnect() {
+        if (this._pinTimer) { clearInterval(this._pinTimer); this._pinTimer = null; }
         this.connected = false;
         if (this._snapshotTimer) { clearTimeout(this._snapshotTimer);  this._snapshotTimer = null; }
         if (this._pollTimer)     { clearInterval(this._pollTimer);      this._pollTimer = null; }

@@ -33,6 +33,7 @@
 <template id="controlCenterTemplate" data-source="controlCenter/controlCenter.html"></template>
 <!-- Edgy sidebar: a template panel like the calendar (not a webview). Only this box takes input. -->
 <div id="sideBarID" class="hide embedded-template-panel" style="position:absolute;z-index:10000;width:470px;height:560px;display:block;border-radius:18px;overflow:hidden;"></div>
+<div id="autoHideEdgeID" style="display:none"></div>
 <div id="edgyHoverID" title="Edgy" style="position:fixed;right:0;bottom:20%;width:16px;height:70px;border-radius:8px 0 0 8px;background:rgba(150,150,160,.15);z-index:9999;"></div>
 <template id="sideBarTemplate" data-source="edgy/edgy-panel.html"></template>
 <!--    ---------Embedded panels END-------------------------------------------------- -->
@@ -316,7 +317,7 @@
             <span>Bar transparency:</span>
         </div>
         <div class="settingsRow" style="margin-bottom: 15px;">
-            <input type="range" min="0" max="0.99" step="0.01" value="0.85" id="barTransparencyId" oninput="updateBarTransparency(this.value)" style="width: 100%;">
+            <input type="range" min="0" max="0.99" step="0.01" value="0.80" id="barTransparencyId" oninput="updateBarTransparency(this.value)" style="width: 100%;">
         </div>
         
         <!-- Bar Width (for horizontal bars) -->
@@ -337,7 +338,7 @@
         
         <!-- Auto-hide Taskbar -->
         <div class="settingsRow" style="margin-bottom: 20px; display: flex; align-items: center; justify-content: space-between;">
-            <span>Auto-hide taskbar icons:</span>
+            <span>Auto-hide taskbar:</span>
             <label style="position: relative; display: inline-block; width: 46px; height: 24px; cursor: pointer;">
                 <input type="checkbox" id="autoHideToggleId" onchange="toggleAutoHide(this.checked)" style="opacity:0;width:0;height:0;position:absolute;">
                 <span id="autoHideSliderUI" style="position:absolute;top:0;left:0;right:0;bottom:0;background:rgba(255,255,255,0.2);border-radius:24px;transition:background 0.3s;border:1px solid rgba(255,255,255,0.3);">
@@ -354,6 +355,30 @@
                     <span id="taskbarResizeKnob" style="position:absolute;left:3px;top:3px;width:16px;height:16px;background:white;border-radius:50%;transition:transform .2s;display:block;"></span>
                 </span>
             </label>
+        </div>
+
+        <div class="settingsRow" style="margin-bottom: 20px; display: flex; align-items: center; justify-content: space-between;">
+            <span>Volume popup with media controls:</span>
+            <label style="position: relative; display: inline-block; width: 46px; height: 24px; cursor: pointer;">
+                <input type="checkbox" id="mediaOsdToggleId" onchange="setMediaOsd(this.checked)" style="opacity:0;width:0;height:0;position:absolute;">
+                <span style="position:absolute;inset:0;background:rgba(255,255,255,0.2);border-radius:24px;border:1px solid rgba(255,255,255,0.3);">
+                    <span id="mediaOsdKnob" style="position:absolute;left:3px;top:3px;width:16px;height:16px;background:white;border-radius:50%;transition:transform .2s;display:block;"></span>
+                </span>
+            </label>
+        </div>
+
+        <div class="settingsRow" style="margin-bottom: 20px; display: flex; align-items: center; justify-content: space-between;" title="KDE/KWin on native Wayland: blurs what is behind the taskbar, menus and panels">
+            <span>Blur behind taskbar (KWin):</span>
+            <label style="position: relative; display: inline-block; width: 46px; height: 24px; cursor: pointer;">
+                <input type="checkbox" id="blurToggleId" onchange="setBlurBehind(this.checked)" style="opacity:0;width:0;height:0;position:absolute;">
+                <span style="position:absolute;inset:0;background:rgba(255,255,255,0.2);border-radius:24px;border:1px solid rgba(255,255,255,0.3);">
+                    <span id="blurKnob" style="position:absolute;left:3px;top:3px;width:16px;height:16px;background:white;border-radius:50%;transition:transform .2s;display:block;"></span>
+                </span>
+            </label>
+        </div>
+
+        <div class="settingsRow" style="margin-bottom: 14px; display:flex; justify-content:space-between; opacity:.6; font-size:12px;">
+            <span>Elve Shell</span><span id="elveVersionId">version —</span>
         </div>
 
         <!-- Close Button -->
@@ -378,7 +403,7 @@
         const APP_MENU_BOUNDS_STORAGE_KEY = 'elveAppMenuBounds';
         const DEFAULT_TASKBAR_THEME = {
             surfaceColor: '#050505',
-            surfaceAlpha: 0.35,
+            surfaceAlpha: 0.8,
             accentColor: '#b0b0b0'
         };
         const DEFAULT_APP_MENU_BOUNDS = {
@@ -643,6 +668,9 @@
             }
         }
 
+        // The menus, calendar and control center read the theme from storage themselves. Store the
+        // defaults once, so they start with the same colour/transparency as the taskbar.
+        try { if (!localStorage.getItem('elveTaskbarTheme')) localStorage.setItem('elveTaskbarTheme', JSON.stringify(taskbarTheme)); } catch (_) {}
         applyTaskbarTheme(taskbarTheme, { persist: false, broadcast: false });
         applyAppMenuBounds();
 //////////////////////////////////////// Bar clock function
@@ -1088,9 +1116,97 @@ function setTaskbarResizeEnabled(enabled) {
     if (typeof window.updateLayerShellReservation === 'function') window.updateLayerShellReservation();
 }
 
+(function () {
+    let v = '';
+    try { v = (window.nw && nw.App.manifest && nw.App.manifest.version) || ''; } catch (_) {}
+    if (!v) { try { v = require('./package.json').version; } catch (_) {} }
+    window.addEventListener('load', () => { const el = document.getElementById('elveVersionId'); if (el && v) el.textContent = 'version ' + v; });
+})();
+function setMediaOsd(enabled) {
+    try { localStorage.setItem('elveMediaOsd', enabled ? '1' : '0'); } catch (_) {}
+    const knob = document.getElementById('mediaOsdKnob');
+    if (knob) knob.style.transform = enabled ? 'translateX(20px)' : 'translateX(0)';
+    const box = document.getElementById('mediaOsdToggleId');
+    if (box) box.checked = !!enabled;
+    if (enabled) window.MediaOSD?.show(Number(window.__elveLastVolume) || 50);
+    else window.MediaOSD?.hide();
+}
+window.addEventListener('load', () => {
+    let on = true; try { on = localStorage.getItem('elveMediaOsd') !== '0'; } catch (_) {}
+    const knob = document.getElementById('mediaOsdKnob'); if (knob) knob.style.transform = on ? 'translateX(20px)' : 'translateX(0)';
+    const box = document.getElementById('mediaOsdToggleId'); if (box) box.checked = on;
+});
+
+function setBlurBehind(enabled) {
+    try { localStorage.setItem('elveBlur', enabled ? '1' : '0'); } catch (_) {}
+    const knob = document.getElementById('blurKnob');
+    if (knob) knob.style.transform = enabled ? 'translateX(20px)' : 'translateX(0)';
+    const box = document.getElementById('blurToggleId');
+    if (box) box.checked = !!enabled;
+    try { window.ELVE_INPUT_REGION && window.ELVE_INPUT_REGION.setBlur && window.ELVE_INPUT_REGION.setBlur(enabled); } catch (_) {}
+}
+(function () {
+    let on = false; try { on = localStorage.getItem('elveBlur') === '1'; } catch (_) {}
+    try { window.ELVE_INPUT_REGION && window.ELVE_INPUT_REGION.setBlur && window.ELVE_INPUT_REGION.setBlur(on); } catch (_) {}
+    window.addEventListener('load', () => setBlurBehind(on));
+})();
+
 function updateBarBorderRadius(value) {
     resizableBar.style.borderRadius = value + 'px';
 }
+
+//////////////////////////////////////// Remember the taskbar settings
+// Colour and transparency are stored by applyTaskbarTheme. The rest is stored here, but only what the
+// user actually changed: programmatic updates (startup, position changes) never write anything, so
+// the bar keeps the size it was started with until the user picks another one.
+const BAR_SETTINGS_KEY = 'elveBarSettings2';
+try { localStorage.removeItem('elveBarSettings'); } catch (_) {}      // older builds stored unsynced slider defaults
+function readBarSettings() { try { return JSON.parse(localStorage.getItem(BAR_SETTINGS_KEY) || '{}') || {}; } catch (_) { return {}; } }
+function touchBarSetting(key, value) {
+    try { const c = readBarSettings(); c[key] = value; localStorage.setItem(BAR_SETTINGS_KEY, JSON.stringify(c)); } catch (_) {}
+}
+(function () {
+    const map = { barPositionId: 'position', barSizeId: 'size', barWidthId: 'width', barBorderRadiusId: 'radius',
+                  shadowColorId: 'shadowColor', shadowSizeId: 'shadowSize' };
+    const box = document.getElementById('settingsContainerId');
+    if (!box) return;
+    ['input', 'change'].forEach(function (type) {
+        box.addEventListener(type, function (e) {
+            const key = map[e.target && e.target.id];
+            if (!key) return;
+            touchBarSetting(key, e.target.value);
+            if (key === 'shadowColor' || key === 'shadowSize') touchBarSetting('shadowOn', true);
+        });
+    });
+})();
+// Dragging the resize handle changes the thickness without touching the slider.
+window.addEventListener('pointerup', function () {
+    if (!window.__barDragged) return;
+    window.__barDragged = false;
+    const th = barOrientation === 'horizontal' ? resizableBar.offsetHeight : resizableBar.offsetWidth;
+    if (th > 0) touchBarSetting('size', String(Math.round(th)));
+}, true);
+window.addEventListener('pointerdown', function (e) {
+    if (e.target && e.target.id === 'barResizeID') window.__barDragged = true;
+}, true);
+function restoreBarSettings() {
+    const c = readBarSettings();
+    const set = function (id, val) { const el = document.getElementById(id); if (el && val !== undefined && val !== null && val !== '') el.value = val; };
+    if (c.position) { set('barPositionId', c.position); }
+    set('barSizeId', c.size); set('barWidthId', c.width); set('barBorderRadiusId', c.radius);
+    set('shadowColorId', c.shadowColor); set('shadowSizeId', c.shadowSize);
+    if (c.position && c.position !== window.barPosition) updateBarPosition(c.position);
+    if (c.size) updateBarSize(c.size);
+    if (c.width) updateBarWidth(c.width);
+    if (c.radius !== undefined) updateBarBorderRadius(c.radius);
+    if (c.shadowOn) updateShadowSize(c.shadowSize || 4);
+    // Show the real values in the sliders for everything that was not saved.
+    try {
+        const th = barOrientation === 'horizontal' ? resizableBar.offsetHeight : resizableBar.offsetWidth;
+        if (!c.size && th) { const el = document.getElementById('barSizeId'); if (el) { el.value = th; const l = document.getElementById('barSizeValue'); if (l) l.textContent = Math.round(th) + 'px'; } }
+    } catch (_) {}
+}
+window.addEventListener('load', () => setTimeout(restoreBarSettings, 150));
 
 function closeSettings() {
     document.getElementById('settingsContainerId').style.display = 'none';
@@ -1101,46 +1217,83 @@ function openSettings() {
     document.getElementById('settingsContainerId').style.display = 'flex';
 }
 
-//////////////////////////////////////// Auto-hide taskbar icons
-// The bar keeps its size and position; only its contents fade out (the clock stays)
-// until the pointer enters the bar again.
+//////////////////////////////////////// Auto-hide taskbar
+// The whole bar collapses (height or width -> 0 depending on its position) until the pointer
+// touches that screen edge; it then grows back to its configured size.
 var autoHideEnabled = false;
 var autoHideTimeout = null;
 
 function toggleAutoHide(enabled) {
     autoHideEnabled = enabled;
+    try { localStorage.setItem('elveAutoHideBar', enabled ? '1' : '0'); } catch (_) {}
     const knob = document.getElementById('autoHideKnob');
     const slider = document.getElementById('autoHideSliderUI');
+    const box = document.getElementById('autoHideToggleId'); if (box) box.checked = !!enabled;
+    const edge = document.getElementById('autoHideEdgeID');
+    resizableBar.removeEventListener('mouseenter', autoHideExpand);
+    resizableBar.removeEventListener('mouseleave', autoHideCollapse);
     if (enabled) {
         knob.style.transform = 'translateX(22px)';
         slider.style.background = 'rgba(59,130,246,0.7)';
         resizableBar.addEventListener('mouseenter', autoHideExpand);
         resizableBar.addEventListener('mouseleave', autoHideCollapse);
-        autoHideCollapse();
+        autoHideCollapse(true);
     } else {
         knob.style.transform = 'translateX(0px)';
         slider.style.background = 'rgba(255,255,255,0.2)';
-        resizableBar.removeEventListener('mouseenter', autoHideExpand);
-        resizableBar.removeEventListener('mouseleave', autoHideCollapse);
         autoHideExpand();
+        if (edge) edge.style.display = 'none';
     }
 }
 
-function autoHideCollapse() {
+function positionAutoHideEdge() {
+    const edge = document.getElementById('autoHideEdgeID');
+    if (!edge) return;
+    const p = String(window.barPosition || 'bottom');
+    edge.style.cssText = 'position:fixed;z-index:99999;background:rgba(0,0,0,0.01);display:block;' +
+        (p === 'top' ? 'top:0;left:0;right:0;height:8px;' :
+         p === 'left' ? 'left:0;top:0;bottom:0;width:8px;' :
+         p === 'right' ? 'right:0;top:0;bottom:0;width:8px;' :
+         'bottom:0;left:0;right:0;height:8px;');
+}
+
+function autoHideCollapse(now) {
     clearTimeout(autoHideTimeout);
     autoHideTimeout = setTimeout(function() {
         if (!autoHideEnabled) return;
         // Stay expanded while a popup (menu, thumbnail, tray) is open.
         if (window.Panels && window.Panels.anyOpen()) return autoHideCollapse();
-        resizableBar.classList.add('icons-hidden');
-    }, 400);
+        resizableBar.classList.add('bar-collapsed');
+        positionAutoHideEdge();
+        try { window.updateLayerShellReservation?.(); } catch (_) {}      // release the reserved screen space at once
+        setTimeout(() => { try { window.updateLayerShellReservation?.(); } catch (_) {} }, 260);
+    }, now === true ? 0 : 450);
 }
 
 function autoHideExpand() {
     clearTimeout(autoHideTimeout);
-    resizableBar.classList.remove('icons-hidden');
+    resizableBar.classList.remove('bar-collapsed');
+    const edge = document.getElementById('autoHideEdgeID');
+    if (edge) edge.style.display = 'none';
+    // Give the screen space back to the taskbar right away (the bar animates to its size afterwards).
+    try { window.updateLayerShellReservation?.(); } catch (_) {}
+    setTimeout(() => { try { window.updateLayerShellReservation?.(); } catch (_) {} }, 260);
 }
-</script></script>
+
+(function () {
+    const edge = document.getElementById('autoHideEdgeID');
+    ['mouseenter', 'mouseover', 'pointerenter', 'pointermove', 'mousemove', 'pointerdown'].forEach(t => edge.addEventListener(t, () => { if (autoHideEnabled) autoHideExpand(); }));
+    // Fallback: any pointer movement within 8px of the bar's edge while collapsed.
+    window.addEventListener('mousemove', (e) => {
+        if (!autoHideEnabled || !resizableBar.classList.contains('bar-collapsed')) return;
+        const p = String(window.barPosition || 'bottom'), W = window.innerWidth, H = window.innerHeight, t = 8;
+        if ((p === 'bottom' && e.clientY >= H - t) || (p === 'top' && e.clientY <= t) || (p === 'left' && e.clientX <= t) || (p === 'right' && e.clientX >= W - t)) autoHideExpand();
+    }, true);
+    resizableBar.addEventListener('transitionend', () => { try { window.updateLayerShellReservation?.(); } catch (_) {} });
+    window.addEventListener('taskbarpositionchange', () => { if (autoHideEnabled && resizableBar.classList.contains('bar-collapsed')) positionAutoHideEdge(); });
+    window.addEventListener('load', () => { let on = false; try { on = localStorage.getItem('elveAutoHideBar') === '1'; } catch (_) {} if (on) toggleAutoHide(true); });
+})();
+</script>
 <script src="js/Sortable.js"></script>
 <script>
     // Sortable is initialised once by integrated-shell.js after pinned and live
@@ -1176,6 +1329,7 @@ let ctl;
 <script src="js/panels.js"></script>
 <script src="js/integrated-shell.js"></script>
 <script src="js/search-overlay.js"></script>
+<script src="js/media-osd.js"></script>
 <script src="js/shell-additions.js"></script>
 <script src="js/keyboard-layout.js"></script>
 
@@ -1217,9 +1371,11 @@ window.addEventListener('load', () => {
 
     @keyframes thumbMarquee { 0%, 15% { transform: translateX(0); } 85%, 100% { transform: translateX(var(--shift, 0)); } }
 
-    /* Auto-hide taskbar icons: same bar, contents fade out */
-    #barID > * { transition: opacity .2s ease; }
-    #barID.icons-hidden > *:not(#barClockID) { opacity: 0; pointer-events: none; }
+    /* Auto-hide taskbar: the bar shrinks to nothing on its edge and grows back on hover */
+    #barID { transition: height .22s ease, width .22s ease, opacity .22s ease; }
+    #barID.bar-collapsed { overflow: hidden !important; opacity: 0; pointer-events: none; border-width: 0 !important; padding: 0 !important; }
+    #barID.bar-collapsed.bar-horizontal { height: 0 !important; min-height: 0 !important; }
+    #barID.bar-collapsed.bar-vertical { width: 0 !important; min-width: 0 !important; }
 
     /* Tray overflow popup (icons hidden behind the chevron) */
     #trayOverflowID {

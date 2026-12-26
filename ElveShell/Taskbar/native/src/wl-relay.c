@@ -37,7 +37,8 @@
 //   region x,y,w,h;x,y,w,h;...   only these rectangles (surface-local logical px) receive input
 //   region                        (empty) no input anywhere: the whole window is click-through
 //   region all                    input everywhere (removes the region)
-//   status                        "ok reserved=ID target=N sessions=N applied=N"
+//   blur on|off                   blur behind the same rectangles (ext-background-effect-v1 or org_kde_kwin_blur)
+//   status                        "ok reserved=ID target=N sessions=N applied=N blur=0|1 blurproto=0|1(kde)|2(ext)"
 //   quit
 //
 // Environment: ELVE_WL_DEBUG=1, ELVE_WL_KEEP_OPAQUE=1, ELVE_WL_FORCE_ARGB=1 act like the flags.
@@ -141,6 +142,10 @@ struct sess {
     struct dir c2s, s2c;                    // client -> server, server -> client
     struct obj *objs; size_t nobjs;
     uint32_t compositor, reserved;
+    uint32_t registry;                      // wl_registry object id
+    uint32_t spare[2];                      // reserved ids: [0] blur manager, [1] blur object
+    uint32_t glob_ext, glob_kde;            // registry names of ext_background_effect_manager_v1 / org_kde_kwin_blur_manager
+    unsigned blur_gen; int blur_pending, blur_bound, blur_ext, blur_live, blur_set; uint32_t blur_surf;
     int reserve_wanted;
     int n_applied;
 };
@@ -149,6 +154,8 @@ struct rect { int x, y, w, h; };
 static struct { int mode; struct rect r[MAX_RECTS]; int n; unsigned long seq; } g_region = { 2, {{0}}, 0, 0 };
 // mode: 0 = rectangles (n may be 0 = block everything), 1 = all (no restriction), 2 = never set (leave client's own)
 
+static unsigned g_gen = 1;        // bumped whenever the region or the blur switch changes
+static int g_blur = 0;            // blur behind the input region (KWin)
 static struct sess g_sess[MAX_SESS];
 static int g_listen = -1, g_ctl_listen = -1;
 static int g_ctl[MAX_CTL]; static char g_ctl_buf[MAX_CTL][1024]; static size_t g_ctl_len[MAX_CTL];
@@ -230,6 +237,7 @@ static int is_target_surface(struct sess *s, struct surf *x) {
 }
 
 // ------------------------------------------------------------------ injection
+static void inject_blur(struct sess *s, struct surf *x, uint32_t region);
 // Appends set_input_region for surface `x` (and optionally a commit) to the client->server stream.
 static void inject_region(struct sess *s, struct surf *x, int commit_now) {
     if (!s->reserved || !s->compositor || g_region.mode == 2) return;
@@ -238,6 +246,11 @@ static void inject_region(struct sess *s, struct surf *x, int commit_now) {
     if (g_region.mode == 1) {
         uint32_t a[1] = { 0 };
         put_msg(&d->out, x->id, 5, a, 1);                       // set_input_region(NULL): infinite
+        if (g_blur || s->blur_set) {                            // blur nothing while the region is unrestricted
+            uint32_t r[1] = { X }; put_msg(&d->out, s->compositor, 1, r, 1);
+            inject_blur(s, x, g_blur ? X : 0);
+            put_msg(&d->out, X, 0, NULL, 0);
+        }
     } else {
         int ox = 0, oy = 0;
         for (struct surf *p = x; p && p->parent; p = surf_of(s, p->parent)) { ox += p->sub_x; oy += p->sub_y; }
@@ -249,6 +262,7 @@ static void inject_region(struct sess *s, struct surf *x, int commit_now) {
             put_msg(&d->out, X, 1, a, 4);                       // wl_region.add
         }
         a[0] = X; put_msg(&d->out, x->id, 5, a, 1);             // wl_surface.set_input_region
+        inject_blur(s, x, g_blur ? X : 0);                      // same rectangles for the blur
         put_msg(&d->out, X, 0, NULL, 0);                        // wl_region.destroy (compositor sends delete_id; swallowed)
     }
     if (commit_now) put_msg(&d->out, x->id, 6, NULL, 0);        // wl_surface.commit
@@ -259,6 +273,63 @@ static void inject_region(struct sess *s, struct surf *x, int commit_now) {
 }
 
 static void flush_dir(struct dir *d);
+
+// ------------------------------------------------------------------ KWin blur
+// Blur uses the same rectangles as the input region. KWin 6.7+ exposes ext_background_effect_v1,
+// older versions org_kde_kwin_blur. Objects live in ids the relay reserved from freed client ids.
+static void put_str_msg_bind(struct buf *b, uint32_t reg, uint32_t name, const char *iface, uint32_t version, uint32_t nid) {
+    uint32_t len = (uint32_t)strlen(iface) + 1, pw = (len + 3) / 4, m[48] = {0};
+    m[0] = reg; m[1] = ((uint32_t)(8 + 4 + 4 + pw * 4 + 8) << 16) | 0;
+    m[2] = name; m[3] = len; memcpy(&m[4], iface, len);
+    m[4 + pw] = version; m[5 + pw] = nid;
+    buf_add(b, m, 8 + 4 + 4 + pw * 4 + 8);
+}
+
+// Older KWin (org_kde_kwin_blur) re-blurs only what gets repainted: damage the rectangles when the
+// blur region changes, so the new area is painted blurred right away.
+static void damage_region_rects(struct sess *s, struct surf *x) {
+    uint32_t a[4];
+    for (int i = 0; i < g_region.n; i++) {
+        a[0] = (uint32_t)g_region.r[i].x; a[1] = (uint32_t)g_region.r[i].y;
+        a[2] = (uint32_t)g_region.r[i].w; a[3] = (uint32_t)g_region.r[i].h;
+        put_msg(&s->c2s.out, x->id, 2, a, 4);                   // wl_surface.damage (surface-local)
+    }
+}
+
+// `region`: id of a live wl_region holding the rectangles, or 0 to clear the blur.
+static void inject_blur(struct sess *s, struct surf *x, uint32_t region) {
+    if (!s->spare[0] || !s->spare[1] || !s->registry || x->parent) return;
+    int ext = s->glob_ext != 0;
+    if (!ext && !s->glob_kde) return;
+    struct dir *d = &s->c2s;
+    uint32_t a[2];
+    if (g_blur && region) {
+        // Blur state lives in the compositor: re-sending it with every client frame only makes KWin
+        // invalidate its blur cache. Send it when the rectangles changed.
+        if (s->blur_set && s->blur_live && s->blur_gen == g_gen && s->blur_surf == x->id) return;
+        if (!s->blur_bound) {
+            put_str_msg_bind(&d->out, s->registry, ext ? s->glob_ext : s->glob_kde,
+                             ext ? "ext_background_effect_manager_v1" : "org_kde_kwin_blur_manager", 1, s->spare[0]);
+            s->blur_bound = 1; s->blur_ext = ext;
+        }
+        if (!s->blur_live) {
+            if (s->blur_surf && s->blur_surf != x->id) return;
+            a[0] = s->spare[1]; a[1] = x->id;
+            put_msg(&d->out, s->spare[0], ext ? 1 : 0, a, 2);        // get_background_effect / create
+            s->blur_live = 1; s->blur_surf = x->id;
+        }
+        a[0] = region;
+        put_msg(&d->out, s->spare[1], 1, a, 1);                       // set_blur_region / set_region
+        if (!ext) { put_msg(&d->out, s->spare[1], 0, NULL, 0); damage_region_rects(s, x); }   // org_kde_kwin_blur.commit + repaint
+        s->blur_set = 1; s->blur_pending = 0; s->blur_gen = g_gen;
+        DBG("blur region applied on surface %u (%s)", x->id, ext ? "ext-background-effect" : "kde-blur");
+    } else if (s->blur_set && s->blur_live && s->blur_surf == x->id) {
+        if (ext) { a[0] = 0; put_msg(&d->out, s->spare[1], 1, a, 1); }   // set_blur_region(NULL)
+        else { put_msg(&d->out, s->spare[1], 2, NULL, 0); s->blur_live = 0; damage_region_rects(s, x); } // org_kde_kwin_blur.release
+        s->blur_set = 0;
+        DBG("blur removed from surface %u", x->id);
+    }
+}
 
 // Marks all surfaces of target toplevels as needing the region and applies it right away where that
 // is safe (clean surfaces). Dirty ones are handled before the client's own next commit.
@@ -286,7 +357,7 @@ static void handle_c2s(struct sess *s, uint32_t id, uint16_t op, uint32_t *w, ui
     uint32_t words = size / 4;
     switch (k) {
     case K_DISPLAY:
-        if (op == 1 && words >= 3) obj_set(s, w[2], K_REGISTRY, 0);       // get_registry
+        if (op == 1 && words >= 3) { obj_set(s, w[2], K_REGISTRY, 0); s->registry = w[2]; }       // get_registry
         break;
     case K_REGISTRY:
         if (op == 0 && words >= 6) {                                       // bind(name, iface, version, id)
@@ -391,7 +462,16 @@ static void handle_c2s(struct sess *s, uint32_t id, uint16_t op, uint32_t *w, ui
 }
 
 static void handle_s2c_forwarded(struct sess *s, uint32_t id, uint16_t op, uint32_t *w, uint32_t size) {
-    (void)s;
+    if (id == s->registry && id && op == 0 && size >= 20) {               // wl_registry.global(name, interface, version)
+        uint32_t len = w[3];
+        if (len > 0 && len <= 128 && 4 + (len + 3) / 4 + 1 <= size / 4) {
+            const char *iface = (const char *)&w[4];
+            if (iface[len - 1] == '\0') {
+                if (!strcmp(iface, "ext_background_effect_manager_v1")) s->glob_ext = w[2];
+                else if (!strcmp(iface, "org_kde_kwin_blur_manager")) s->glob_kde = w[2];
+            }
+        }
+    }
     if (id == 1 && op == 0 && size >= 20) {                               // wl_display.error(object, code, message)
         uint32_t len = w[4];
         char msg[200] = "";
@@ -451,6 +531,16 @@ static void process_s2c(struct sess *s) {
         if (!s->raw && id == 1 && op == 1 && size == 12) {                 // wl_display.delete_id
             uint32_t gone = w[2];
             if (s->reserved && gone == s->reserved) { pos += size; continue; }          // ours: swallow
+            if (gone && (gone == s->spare[0] || gone == s->spare[1])) { pos += size; continue; }
+            if (s->reserved && s->reserve_wanted && (!s->spare[0] || !s->spare[1])) {
+                struct obj *o = obj_at(s, gone, 0);
+                if (!o || o->kind != K_SURFACE) {
+                    s->spare[s->spare[0] ? 1 : 0] = gone;
+                    obj_set(s, gone, K_RESERVED, 0);
+                    LOG("reserved object id %u for blur", gone);
+                    pos += size; continue;
+                }
+            }
             if (!s->reserved && s->reserve_wanted && g_region.mode != 3) {
                 struct obj *o = obj_at(s, gone, 0);
                 if (!o || o->kind != K_SURFACE) {
@@ -463,6 +553,7 @@ static void process_s2c(struct sess *s) {
             }
             obj_clear(s, gone);
         } else if (!s->raw) {
+            if (id && (id == s->spare[0] || id == s->spare[1])) { pos += size; continue; }   // events of our own blur objects
             handle_s2c_forwarded(s, id, op, w, size);
         }
         if (buf_add(&d->out, d->in.d + pos, size)) { s->raw = 1; break; }
@@ -589,6 +680,7 @@ static void ctl_reply(int fd, const char *fmt, ...) {
 
 static void ctl_command(int fd, char *line) {
     if (!strncmp(line, "region", 6) && (line[6] == 0 || line[6] == ' ')) {
+        g_gen++;
         const char *arg = line + 6; while (*arg == ' ') arg++;
         static struct rect old[MAX_RECTS]; int old_n = g_region.n, old_mode = g_region.mode;
         memcpy(old, g_region.r, sizeof(struct rect) * (size_t)(old_n > 0 ? old_n : 0));
@@ -600,6 +692,13 @@ static void ctl_command(int fd, char *line) {
         g_region.seq++;
         for (int i = 0; i < MAX_SESS; i++) apply_all(&g_sess[i]);
         ctl_reply(fd, "ok\n");
+    } else if (!strncmp(line, "blur", 4) && (line[4] == 0 || line[4] == ' ')) {
+        const char *arg = line + 4; while (*arg == ' ') arg++;
+        int on = !strcmp(arg, "on") || !strcmp(arg, "1");
+        if (on == g_blur) { ctl_reply(fd, "ok unchanged\n"); return; }
+        g_blur = on; g_gen++;
+        for (int i = 0; i < MAX_SESS; i++) { g_sess[i].blur_pending = on; apply_all(&g_sess[i]); }
+        ctl_reply(fd, "ok\n");
     } else if (!strcmp(line, "status")) {
         int sessions = 0, targets = 0, applied = 0; uint32_t res = 0;
         for (int i = 0; i < MAX_SESS; i++) {
@@ -609,7 +708,13 @@ static void ctl_command(int fd, char *line) {
                 if (s->objs[j].kind == K_SURFACE && s->objs[j].surf && !s->objs[j].surf->dead && !s->objs[j].surf->parent
                     && is_target_root(s, s->objs[j].surf)) targets++;
         }
-        ctl_reply(fd, "ok reserved=%u target=%d sessions=%d applied=%d\n", res, targets, sessions, applied);
+        int bk = 0, bids = 0, blive = 0, bset = 0;
+        for (int i = 0; i < MAX_SESS; i++) if (g_sess[i].used) {
+            if (g_sess[i].glob_ext || g_sess[i].glob_kde) bk = g_sess[i].glob_ext ? 2 : 1;
+            if (g_sess[i].spare[0] && g_sess[i].spare[1]) bids = 1;
+            blive |= g_sess[i].blur_live; bset |= g_sess[i].blur_set;
+        }
+        ctl_reply(fd, "ok reserved=%u target=%d sessions=%d applied=%d blur=%d blurproto=%d blurids=%d blurlive=%d blurset=%d\n", res, targets, sessions, applied, g_blur, bk, bids, blive, bset);
     } else if (!strcmp(line, "quit")) {
         g_quit = 1; ctl_reply(fd, "ok\n");
     } else ctl_reply(fd, "err unknown command\n");
@@ -754,6 +859,9 @@ int main(int argc, char **argv) {
                         process_s2c(s);
                         flush_dir(&s->s2c);
                         if (!had && s->reserved && g_region.mode != 2) apply_all(s);
+                        // Blur was requested before the relay had the ids / registry names it needs: retry now.
+                        else if (g_blur && s->blur_pending && s->reserved && s->spare[0] && s->spare[1]
+                                 && (s->glob_ext || s->glob_kde) && g_region.mode != 2) apply_all(s);
                     }
                 }
             } else if (kind[k] == 4) {

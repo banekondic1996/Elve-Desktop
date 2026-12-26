@@ -10,6 +10,8 @@ function send(method, json) {
     callDBus(SERVICE, OBJ, IFACE, method, json);
 }
 
+function elog(text) { try { callDBus(SERVICE, OBJ, IFACE, 'Log', String(text)); } catch (e) {} }
+
 function winData(w) {
     var fg = w.frameGeometry || {};
     return {
@@ -56,13 +58,51 @@ function isElveTopPanel(w) {
         || String(w.resourceName || '').trim().toLowerCase() === 'top';
 }
 
+function isElveDesktopWindow(w) {
+    if (!w) return false;
+    return [w.resourceClass, w.resourceName, w.desktopFileName, w.caption].some(function(v) {
+        var n = String(v || '').trim().toLowerCase();
+        return n === 'desktop' || n === 'elve-desktop' || n === 'elve desktop' || n.indexOf('elve-desktop') === 0;
+    });
+}
+
+// The Desktop must stay below every normal window, also after it was clicked or focused
+// (a KWin window rule can do the same, but this works without any setup).
+var pinnedDesktops = {};
+function pinDesktopBelow(w) {
+    try { if (w.keepAbove) w.keepAbove = false; } catch (e) {}
+    try { if (!w.keepBelow) w.keepBelow = true; } catch (e) {}
+    try { workspace.lowerWindow(w); } catch (e) {}
+}
+function hookDesktopWindow(w) {
+    var id = String(w.internalId);
+    pinDesktopBelow(w);
+    elog('pinned desktop below: class=' + w.resourceClass + ' caption=' + w.caption + ' keepBelow=' + w.keepBelow);
+    if (pinnedDesktops[id]) return;
+    pinnedDesktops[id] = true;
+    ['keepBelowChanged', 'keepAboveChanged', 'activeChanged', 'minimizedChanged'].forEach(function(sig) {
+        try { if (w[sig]) w[sig].connect(function() { pinDesktopBelow(w); }); } catch (e) {}
+    });
+}
+
+var pinnedTops = {};
+function hookTopPanel(w) {
+    var id = String(w.internalId);
+    try { w.keepAbove = true; } catch (e) {}
+    elog('pinned top above: class=' + w.resourceClass + ' caption=' + w.caption + ' keepAbove=' + w.keepAbove);
+    if (pinnedTops[id]) return;
+    pinnedTops[id] = true;
+    ['keepAboveChanged', 'activeChanged', 'minimizedChanged'].forEach(function(sig) {
+        try { if (w[sig]) w[sig].connect(function() { try { if (!w.keepAbove) w.keepAbove = true; } catch (e) {} }); } catch (e) {}
+    });
+}
+
 function markElveInfrastructureWindow(w) {
+    if (isElveDesktopWindow(w)) hookDesktopWindow(w);
     if (!isElveInfrastructureWindow(w)) return;
     try { w.skipSwitcher = true; } catch (e) {}
     try { w.skipTaskbar = true; } catch (e) {}
-    if (isElveTopPanel(w)) {
-        try { w.keepAbove = true; } catch (e) {}
-    }
+    if (isElveTopPanel(w)) hookTopPanel(w);
 }
 
 function isTaskbarWindow(w) {
@@ -200,9 +240,30 @@ function sendSnapshot() {
 sendSnapshot();
 
 // ── Workspace signals ──────────────────────────────────────────────────────────
+// A window can be mapped before its title / app id is known (NW.js sets the title once the page has
+// loaded, which is late on a slow machine or VM). Re-evaluate whenever that identity changes.
+var announced = {}, identityWatched = {};
+function reevaluateWindow(w) {
+    var id = String(w.internalId);
+    markElveInfrastructureWindow(w);
+    var should = isTaskbarWindow(w);
+    if (should && !announced[id]) { announced[id] = true; send("WindowAdded", winJson(w)); hookWindow(w); }
+    else if (!should && announced[id]) { announced[id] = false; send("WindowRemoved", JSON.stringify({ internalId: id })); }
+}
+function watchIdentity(w) {
+    var id = String(w.internalId);
+    if (identityWatched[id]) return;
+    identityWatched[id] = true;
+    ['captionChanged', 'windowClassChanged', 'desktopFileNameChanged', 'windowRoleChanged'].forEach(function(sig) {
+        try { if (w[sig]) w[sig].connect(function() { reevaluateWindow(w); }); } catch (e) {}
+    });
+}
+
 workspace.windowAdded.connect(function(w) {
+    watchIdentity(w);
     markElveInfrastructureWindow(w);
     if (!isTaskbarWindow(w)) return;
+    announced[String(w.internalId)] = true;
     send("WindowAdded", winJson(w));
     hookWindow(w);
 
@@ -228,6 +289,7 @@ workspace.windowRemoved.connect(function(w) {
 });
 
 workspace.windowActivated.connect(function(w) {
+    if (w && isElveDesktopWindow(w)) pinDesktopBelow(w);
     send("WindowActivated", w ? winJson(w) : "{}");
 });
 
@@ -255,8 +317,9 @@ function hookWindow(w) {
 
 var existing = workspace.windowList();
 for (var i = 0; i < existing.length; i++) {
+    watchIdentity(existing[i]);
     markElveInfrastructureWindow(existing[i]);
-    if (isTaskbarWindow(existing[i])) hookWindow(existing[i]);
+    if (isTaskbarWindow(existing[i])) { announced[String(existing[i].internalId)] = true; hookWindow(existing[i]); }
 }
 
 // Shortcuts come from shortcuts-table.js (injected by kwin-backend.js).
