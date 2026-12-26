@@ -1,5 +1,5 @@
 <pre>
--Taskbar icons with same name should merge
+-Save clipboard in file
 -Taskbar icons need double click in Gnome inside virtual machine to react
 -Taskbar isn't always on top in labwc session
 -Desktop is not loading in Windows environment (taskbar works)
