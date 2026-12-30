@@ -1,5 +1,5 @@
-# <img src="elvelogo.png" height="48px" width="auto"> Elve desktop (Qt edition, web app edition is in main branch)
-**Elve - Desktop enviroment** for Linux</br>
+# <img src="elvelogo.png" height="48px" width="auto"> Elve desktop 
+**Elve - Desktop enviroment** for Linux (Qt edition, web app edition is in main branch)</br>
 Works with Kwin (KDE), labwc, Gnome</br>
 It's not finished and needs a lot of work, but I use it daily now </br>
 
