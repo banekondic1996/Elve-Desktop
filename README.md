@@ -1,7 +1,6 @@
-# <img src="elvelogo.png" height="48px" width="auto"> Elve desktop
-**Elve - Desktop enviroment** for Linux, can also work on Windows, but it isn't priority to fix bugs there</br>
-Works with Kwin (KDE), labwc (buggy), Gnome (buggy), Microsoft Windows (buggy)</br>
-Does not work well in virtual machines </br>
+# <img src="elvelogo.png" height="48px" width="auto"> Elve desktop (Qt edition, web app edition is in main branch)
+**Elve - Desktop enviroment** for Linux</br>
+Works with Kwin (KDE), labwc, Gnome</br>
 It's not finished and needs a lot of work, but I use it daily now </br>
 
 **Why I'm i making this?** </br>
@@ -34,168 +33,67 @@ And based on what i already have it does look better.
   <img width="1920" height="1080" alt="elve-desktop" src="https://github.com/user-attachments/assets/8ec3bc68-266e-426e-b6dc-37d2dcfc67b1" />
 
 
-
 **Project to-do and problems:** <a href="https://github.com/banekondic1996/Elve-Desktop/blob/main/TOFIX.md">link</a>
 
 ---
 
-## Shell notes (after the cleanup)
+## Tested on Ubuntu 25.04 with Plasma 6.3
 
-**Run:** `npm install`, then make sure the NW.js binary exists at `node_modules/nw/nwjs/nw` (`npm rebuild nw --nwjs_build_type=sdk` downloads it, or copy the `nwjs` folder over, or set `NW_BIN=/path/to/nw`), then `npm start`. Output of each app is written to `~/.cache/elve/desktop.log` and `taskbar.log`;
-if an app dies at startup the tail of its log is printed.
+Install the package (from the folder that holds it):
 
-### Layout (`ElveShell/Taskbar`)
+    sudo apt install ./elve-shell_2.0.0_amd64.deb
 
-| Folder | Contents |
-|---|---|
-| `top.html`, `styles.css`, `app-menu.html` | the taskbar page and the app menu |
-| `js/` | page scripts: `integrated-shell.js` (windows, tray, notifications), `panels.js` (open/close of every popup), `shortcuts*.js`, `shell-additions.js` (clipboard, volume OSD, show desktop), `search-overlay.js`, `layer-shell.js`, `paths.js` |
-| `compositor/` | backends for labwc, KWin, wlroots and X11 (`compositor-backend.js` picks one) |
-| `native/` | C helpers: `src/`, `protocols/` (Wayland protocol XML), `build.sh`, `bin/` (prebuilt x86-64 binaries; `build.sh` rebuilds them, and builds any that is missing), `nw-input-region/` |
-| `bin/elve-ctl` | triggers a shell action from a compositor keybind |
-| `controlCenter/`, `calendar/`, `edgy/`, `icons/` | panels and assets |
+Close the old NW.js shell, then start the new one from a Plasma Wayland session:
 
-### Native helpers
-Built automatically the first time they are needed, or all at once with `npm run build-native`. Needs `gcc`, `pkg-config`,
-`wayland-scanner` and dev headers for `x11 xi xtst wayland-client xkbcommon`.
-`send-keys` is the only one that needs the two extra protocol files (`kde-fake-input.xml`, `virtual-keyboard-unstable-v1.xml`):
-they describe how to inject key presses on KWin and on wlroots compositors (labwc). They are only used for the show-desktop
-button and clipboard paste; the generated code is not shipped, `build.sh` creates it in `native/build/`.
+    elve-session
 
-### Keyboard shortcuts
-All combos live in one file: `ElveShell/Taskbar/js/shortcuts-table.js`. Every backend reads it:
+`elve-session --no-desktop` keeps Plasma's desktop and shows only the bar, menus and sidebar.
 
-| Backend | How it receives the keys |
-|---|---|
-| KWin | `compositor/kwin-taskbar.js` registers each combo with `registerShortcut` and calls back over D-Bus |
-| X11 / XWayland | `global-hotkey-listener` (XGrabKey + XI2) is started with the combos as arguments |
-| labwc | add keybinds to `~/.config/labwc/rc.xml` that run `bin/elve-ctl <id>` (see below) |
-| Focused shell window | plain DOM `keydown` |
+While Elve runs on KWin it takes over from Plasma, and gives everything back when it quits:
 
-Ids: `launcher` (Super tap), `layout` (keyboard-layout list, see below), `clipboard` (**Win+V**), `volume-up/down`, `mute`, `window-next/prev` (Alt+Tab),
-and `show-desktop` (no default combo; used by the taskbar button and `elve-ctl`).
+- `plasmashell` (Plasma's panel and desktop) is stopped, then started again.
+- Meta+V opens the Elve clipboard instead of Plasma's.
+- Notifications are shown by Elve. A running `mako` is closed.
 
-labwc `rc.xml` example:
+With `--no-desktop`, `plasmashell` keeps running, so remove its panel yourself if you don't want two.
 
-```xml
-<keybind key="W-v"><action name="Execute"><command>/path/to/ElveShell/Taskbar/bin/elve-ctl clipboard</command></action></keybind>
-<keybind key="W-d"><action name="ToggleShowDesktop"/></keybind>
-```
+If Elve crashes or is force-killed, it cannot restore Plasma. Run `plasmashell &` or log out and
+in. If Meta+V no longer opens Plasma's clipboard, set it again in System Settings, Shortcuts.
 
-`elve-ctl` talks to the shell over the session bus (`org.elve.Shell.Trigger`).
+Blur behind the taskbar, sidebar and panels uses `ext-background-effect-v1` where the compositor
+offers it, and KDE's blur protocol otherwise (Plasma 6.3). It needs KWin's Blur desktop effect, and
+shows only where the panel is translucent (taskbar settings). Turn it off in the taskbar settings,
+or with `echo '{"enabled":false}' > ~/.config/elve/blur.json`.
 
-### Keyboard layout button, menu and Win+Space
-Left of the clock there is a button with the two letters of the current layout; clicking it lists your layouts
-and picks one, right-clicking switches to the next. The shell finds the layouts through KDE (`org.kde.keyboard`),
-then IBus (`ibus engine`), otherwise through `setxkbmap` (display only).
+To start Elve at login:
 
-The shell does not grab Win+Space. Bind it in your compositor to one of:
-- `elve-ctl layout`: switches to the next layout (KDE / IBus) and shows the list. Use this when nothing else
-  switches the layout, for example on labwc with IBus.
-- `elve-ctl layout-show`: only shows the list. Use this when the compositor already switches (labwc `NextLayout`,
-  KDE's own shortcut; on KDE the list also appears by itself on every change).
+    mkdir -p ~/.config/autostart
+    printf '[Desktop Entry]\nType=Application\nName=Elve Shell\nExec=elve-session\n' > ~/.config/autostart/elve-shell.desktop
 
-```xml
-<keybind key="W-space">
-  <action name="Execute"><command>/path/to/ElveShell/Taskbar/bin/elve-ctl layout</command></action>
-</keybind>
-```
+To undo it, delete that file and run `sudo apt remove elve-shell`.
 
-### Login-screen session
-`sh scripts/install-session.sh [--compositor labwc|kwin]` adds an "Elve Shell" entry to
-`/usr/share/wayland-sessions` (uses sudo for that one file). If an "Elve Shell" session already exists,
-only its `Exec=`/`TryExec=` path is rewritten, so after moving this folder run the script again.
-Settings (compositor, node path, `NW_BIN`) are stored in `~/.config/elve/session.env`; the session log is
-`~/.cache/elve/session.log`. The session runs `labwc -S` (or `kwin_wayland --exit-with-session`) with
-`start-nw.js --wait`, and ends when the taskbar exits.
+## Build from source
 
-### Brightness
-The control-center slider drives the real backlight (brightnessctl, light, xbacklight or sysfs). Without a
-controllable backlight (external monitor) it is shown disabled. There is no software dimming overlay.
+Needs Qt 6.6+ and LayerShellQt 6.
 
-### Show desktop
-The taskbar button sends a Win+D key press with `send-keys` (KWin fake-input, then wlroots virtual keyboard, then XTest).
-On KWin, fake-input may need to be allowed for the app: create `~/.local/share/applications/elve-shell.desktop` containing
-`X-KDE-Wayland-Interfaces=org_kde_kwin_fake_input` (and point `Exec=` at the NW.js binary), otherwise the button falls back to
-`qdbus ... invokeShortcut "Show Desktop"`. On labwc the key press only does something if Win+D is bound (see above).
+    # Ubuntu 25.04 and newer
+    sudo apt install g++ cmake ninja-build dpkg-dev qt6-base-dev qt6-base-private-dev liblayershellqtinterface-dev libwayland-dev libwayland-bin wl-clipboard
+    # Fedora (untested)
+    sudo dnf install gcc-c++ cmake ninja-build qt6-qtbase-devel layer-shell-qt-devel wayland-devel wl-clipboard
+    # Arch (untested)
+    sudo pacman -S base-devel cmake ninja qt6-base layer-shell-qt wayland wl-clipboard
 
-### Taskbar geometry
-The taskbar writes `~/.config/elve/taskbar-geometry.json`; the Desktop app reads it for icon offsets and the widget sidebar.
+    cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+    ninja -C build
+    cd build && cpack -G DEB
 
-### Display platform: X11 or native Wayland
-`scripts/start-nw.js` decides Chromium's `--ozone-platform` at launch (the manifests no longer hard-code it,
-because a manifest flag overrides the command line):
+## GNOME
 
-    npm run start-nw                          # auto: Wayland session -> wayland, otherwise x11
-    npm run start-nw -- --ozone-platform=x11  # force XWayland / X11  (also --x11, or ELVE_OZONE=x11)
-    npm run start-nw -- --wayland             # force native Wayland  (also ELVE_OZONE=wayland)
+GNOME has no layer-shell, so the shell draws its own windows through XWayland and gets the
+window list from the bundled extension. Install it, then log out and in:
 
-In an AppImage the same arguments go to the launcher (`--shell --wayland`), if its `AppRun` forwards them to `scripts/start-nw.js`.
+    mkdir -p ~/.local/share/gnome-shell/extensions
+    cp -r gnome-extension/elve-shell@elve ~/.local/share/gnome-shell/extensions/
+    gnome-extensions enable elve-shell@elve
 
-* **x11** (also XWayland): the `nw_input_region` addon sets the X11 input shape; Xwayland turns that into the input region.
-* **wayland**: Chromium owns its `wl_surface` in the browser process and NW.js has no API for it, so a Node addon
-  cannot call `wl_surface.set_input_region`. The Taskbar is therefore started through `native/bin/elve-wl-relay`
-  (`WAYLAND_DISPLAY` points at it; helpers and launched apps keep the real socket through `ELVE_REAL_WAYLAND_DISPLAY`).
-  The relay forwards everything and injects `wl_region` + `set_input_region` for the toplevel titled `top`;
-  `js/input-region-backend.js` sends it the rectangles from the same DOM engine (`js/dom-input-region.js`) over
-  `ELVE_WL_CTL`. If the relay binary is missing, `auto` falls back to XWayland. Build it with `npm run build-native`
-  (needs only gcc). Log: `~/.cache/elve/wl-relay.log`. `ELVE_WL_DEBUG=1` is verbose, `ELVE_WL_TITLE` changes the matched
-  window title (`*` = any).
-* **Black taskbar background on native Wayland**: the relay removes any opaque region Chromium sets (wlroots
-  compositors skip alpha blending for opaque regions). If it is still black, run once with `ELVE_WL_DEBUG=1` and look in the
-  log for `shm buffer ... XRGB8888`; then try `ELVE_WL_FORCE_ARGB=1`. `native/test/` holds a Chromium-like client for testing the relay on headless weston.
-
-### Launcher wrapper, AppImage and compositors
-
-- `scripts/elve-nw` picks X11 or Wayland at launch (`--ozone-platform=auto|x11|wayland`, `--x11`, `--wayland`, or `ELVE_OZONE`) and, on Wayland, starts `elve-wl-relay` for the Taskbar so click-through works. `npm run start-nw` and the AppImage both go through it: `build-appimage.sh` installs it as `nw` (real binary renamed `nw.real`), so the AppImage's own AppRun gets the relay too. `ELVE_NW_REAL` overrides the real binary.
-- **labwc:** `scripts/elve-labwc-config` generates `~/.config/elve/labwc` (a copy of your labwc config plus window rules matched on app_id `elve-desktop` (always-on-bottom) and `elve-taskbar` (always-on-top); `elve-nw` runs both apps through `elve-wl-relay --app-id`, which stamps the app_id before the window maps, because Chromium sets its title too late for title rules). Disable with `ELVE_LABWC_CONFIG=0`. The app list uses `native/bin/foreign-toplevel-listener` (fixed for current labwc), unless your custom labwc IPC socket exists.
-- **Virtual machines:** `elve-session` sets `WLR_RENDERER=pixman` when a VM is detected (`ELVE_SOFTWARE_RENDER=auto|1|0`).
-- **GNOME / Mutter:** `elve-session --compositor mutter` (or `install-session.sh --compositor mutter`) runs GNOME Shell with the `elve-shell@elve` extension (`scripts/install-gnome.sh`; needs one re-login) and `npm install` in `ElveShell/Taskbar` for `dbus-next`. While the taskbar is attached the GNOME panel/overview are hidden and restored when it exits. Window thumbnails are not available on Mutter. Disable GNOME's notification daemon conflict by quitting the Elve notification service if both show popups.
-
-### Window type
-The taskbar no longer marks itself `_NET_WM_WINDOW_TYPE_DOCK` by default (docks may not receive keyboard focus, which breaks
-typing). To opt in: `localStorage.elveDockWindow = '1'` in the taskbar devtools, or start with `ELVE_DOCK_WINDOW=1`.
-
-
-## Troubleshooting notes
-- **"XDG_RUNTIME_DIR ... is not owned by us"**: the shell (and `scripts/start-nw.js`) now replace a runtime
-  directory that belongs to another user with `/run/user/<your uid>`. That fixes pactl, D-Bus and the Wayland
-  helpers. Start the shell from your own session, not through `su`/`sudo`.
-- **Win+V on labwc**: bind it in `rc.xml` so the compositor consumes the key (otherwise the focused app also
-  receives the `v`):
-  `<keybind key="W-v"><action name="Execute"><command>/path/to/Taskbar/bin/elve-ctl clipboard</command></action></keybind>`
-- **Pasting from the clipboard window on KDE**: key injection needs KWin's fake-input permission. The shell
-  writes `~/.local/share/applications/elve-send-keys.desktop` (with `X-KDE-Wayland-Interfaces=org_kde_kwin_fake_input`)
-  for that; log out and in once after the first start. Fallbacks tried: wtype, ydotool, xdotool.
-- Every shortcut that fires is logged as `[Shortcuts] <id> via <source>`, which shows whether KWin, labwc,
-  the X11 helper or the page handled it.
-
-## AppImage
-
-```sh
-npm install                       # downloads the NW.js runtime into node_modules/nw/nwjs
-npm run build-appimage            # -> dist/Elve-Shell-x86_64.AppImage
-```
-
-The build copies the NW.js runtime, `ElveShell/`, the prebuilt helpers in `native/bin` and the
-input-region addon, installs `dbus-next` and `sortablejs`, and runs `appimagetool` (found in PATH,
-`APPIMAGETOOL=…`, or downloaded into `dist/tools`). Use `NW_DIR=/path/to/nwjs` for a runtime from
-somewhere else. It does not compile anything, so `native/bin/*` and
-`native/nw-input-region/build/Release/nw_input_region.node` must already exist (`npm run build-native`).
-
-```sh
-./Elve-Shell-x86_64.AppImage                          # start Desktop + Taskbar in the running session
-./Elve-Shell-x86_64.AppImage --install-session --compositor kwin   # login screen entry (labwc or kwin)
-./Elve-Shell-x86_64.AppImage --ctl clipboard          # for compositor keybinds, e.g. labwc rc.xml
-```
-
-Notes: NW runs with `--no-sandbox` inside the image (no setuid sandbox is possible there). Helper
-binaries are copied to `~/.local/share/elve/bin` on start, so the KDE fake-input `.desktop` file
-points at a path that survives restarts. Keep the AppImage at a fixed location after
-`--install-session`; the login entry points at that file. Logs: `~/.cache/elve/*.log`.
-
-## Keyboard layout on KDE
-
-The layout button talks to `org.kde.keyboard` over D-Bus (no `gdbus` needed). If that service is
-not on the bus it reads the layout list from `~/.config/kxkbrc`, and the console shows
-`[Layout] KDE keyboard service unavailable: …` with the reason.
+The GNOME path has not been tested on a real GNOME session.
