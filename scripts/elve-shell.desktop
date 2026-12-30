@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Elve Shell (labwc)
+Comment=labwc with the Elve Qt shell
+Exec=labwc -s elve-session
+Type=Application
+DesktopNames=labwc;wlroots
+TryExec=labwc

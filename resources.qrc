@@ -1,0 +1,6 @@
+<RCC><qresource prefix="/">
+<file>assets/check.svg</file><file>assets/add.png</file><file>assets/apps.png</file><file>assets/copy.png</file><file>assets/cut.png</file>
+<file>assets/explorer.png</file><file>assets/paste.png</file><file>assets/reload.png</file><file>assets/search.png</file>
+<file>assets/settings.png</file><file>assets/sidebar.png</file><file>assets/testWindow.png</file><file>assets/toggle.png</file><file>assets/default-wallpaper.jpg</file>
+<file>assets/cc-wifi.svg</file><file>assets/cc-bluetooth.svg</file><file>assets/cc-airplane.svg</file><file>assets/cc-dark.svg</file><file>assets/cc-night.svg</file><file>assets/cc-dnd.svg</file><file>assets/cc-brightness.svg</file><file>assets/cc-volume.svg</file><file>assets/cc-mic.svg</file><file>assets/cc-lock.svg</file><file>assets/cc-logout.svg</file><file>assets/cc-sleep.svg</file><file>assets/cc-restart.svg</file><file>assets/cc-shutdown.svg</file>
+</qresource></RCC>

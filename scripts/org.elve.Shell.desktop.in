@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Elve Shell
+Exec=/usr/bin/elve-shell
+NoDisplay=true
+# Lets KWin give the taskbar window thumbnails.
+X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2

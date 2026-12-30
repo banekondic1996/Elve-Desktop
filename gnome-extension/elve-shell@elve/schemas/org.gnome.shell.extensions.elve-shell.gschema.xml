@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.elve-shell" path="/org/gnome/shell/extensions/elve-shell/">
+    <key name="clipboard" type="as">
+      <default>["&lt;Super&gt;v"]</default>
+      <summary>Open the clipboard history</summary>
+    </key>
+  </schema>
+</schemalist>

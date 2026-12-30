@@ -1,0 +1,12 @@
+#!/bin/sh
+# Starts the shell inside an existing compositor session, restarting it if it crashes.
+# On GNOME it enables the bridge extension first.
+case "$XDG_CURRENT_DESKTOP" in
+    *GNOME*|*gnome*) gnome-extensions enable elve-shell@elve 2>/dev/null ;;
+esac
+n=0
+while [ $n -lt 5 ]; do
+    elve-shell "$@" && exit 0
+    n=$((n + 1))
+    sleep 1
+done
