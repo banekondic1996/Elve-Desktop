@@ -13,7 +13,8 @@ Now on Linux i use KDE, it's not bad, but i believe i can make it better. <br>
 And based on what i already have it does look better.
 </br>
 
-**Important!** You have to download nw.js SDK and put it into "/node_modules/nw/nwjs" create 'nwjs' folder there, otherwise app will crash trying to open dev tools
+**Important!** You have to download nw.js SDK and put it into "/node_modules/nw/nwjs" create 'nwjs' folder there, otherwise app will crash trying to open dev tools </br></br>
+**Screenshots** are of NW.JS web app edition which is in main branch, this branch is Qt edition that uses less ram but is still being developed.
 
   **Desktop + volume OSD:**
   <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/1c966dd8-4e30-444e-93dc-1b0bb9889d51" />
