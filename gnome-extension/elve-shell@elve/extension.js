@@ -335,7 +335,7 @@ export default class ElveShellBridge extends Extension {
             this._shellKb = new Gio.Settings({ schema_id: 'org.gnome.shell.keybindings' });
             this._savedTray = this._shellKb.get_value('toggle-message-tray');
             this._shellKb.set_strv('toggle-message-tray', []);
-            for (const name of ['clipboard']) {
+            for (const name of ['clipboard', 'search']) {
                 Main.wm.addKeybinding(name, this._settings, Meta.KeyBindingFlags.IGNORE_AUTOREPEAT,
                     Shell.ActionMode.ALL, () => this._emitShortcut(name));
                 this._kbNames.push(name);

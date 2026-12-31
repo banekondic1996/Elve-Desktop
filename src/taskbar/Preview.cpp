@@ -143,8 +143,7 @@ void Preview::show() {
         card->clicked = [this, id] { hideNow(); Shell::instance().windows->activate(id); };
         card->closer = &m_close;
         card->draggedOver = [this, id] {
-            Shell::instance().windows->activate(id);
-            m_close.start();
+            Shell::instance().windows->dragActivate(id);     // stays open to choose another
         };
         connect(close, &QToolButton::clicked, this, [this, id] { hideNow(); Shell::instance().windows->close(id); });
         row->addWidget(card);

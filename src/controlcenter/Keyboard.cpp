@@ -1,3 +1,4 @@
+#include <QEvent>
 #include "Modules.h"
 #include "core/Run.h"
 #include "core/Shell.h"
@@ -85,13 +86,10 @@ class KeyboardButton : public QToolButton {
     Q_OBJECT
 public:
     explicit KeyboardButton(QWidget* parent) : QToolButton(parent) {
+        setObjectName("keyboardLayout");       // the taskbar sizes it
         setFixedSize(32, 24);
         setContextMenuPolicy(Qt::CustomContextMenu);
-        auto restyle = [this] {
-            setStyleSheet(QString("QToolButton { border: 1px solid rgba(255,255,255,56); border-radius: %1px; background: rgba(87,87,87,204); font-size: 12px; }"
-                                  "QToolButton:hover { background: rgb(105,105,105); }").arg(12 * Theme::instance().roundness() / 100));
-        };
-        connect(&Theme::instance(), &Theme::changed, this, restyle);
+        connect(&Theme::instance(), &Theme::changed, this, [this] { restyle(); });
         restyle();
         hide();
         connect(this, &QToolButton::clicked, this, [this] { refresh([this] { openMenu(); }); });
@@ -111,12 +109,27 @@ public:
     }
     ~KeyboardButton() override { delete m_osd; }
 
+protected:
+    bool event(QEvent* e) override {
+        if (e->type() == QEvent::DynamicPropertyChange
+            && static_cast<QDynamicPropertyChangeEvent*>(e)->propertyName() == "modern") restyle();
+        return QToolButton::event(e);
+    }
+    void resizeEvent(QResizeEvent* e) override { QToolButton::resizeEvent(e); restyle(); }
+
 private slots:
     void externalChange() { refresh([this] { flash(); }); }
 
 private:
     enum Backend { Static, Kde, Ibus };
     using Done = std::function<void()>;
+
+    void restyle() {                           // a radius over half the height would draw square
+        const Theme& t = Theme::instance();
+        setStyleSheet(QString("QToolButton { border: none; border-radius: %1px; background: rgba(87,87,87,%2); font-size: 12px; }"
+                              "QToolButton:hover { background: rgb(105,105,105); }")
+                          .arg(height() / 2 * t.roundness() / 100).arg(property("modern").toBool() ? 0 : t.pillColor().alpha()));
+    }
 
     QDBusMessage kde(const QString& method, const QVariantList& args = {}) {
         QDBusMessage m = QDBusMessage::createMethodCall("org.kde.keyboard", "/Layouts", "org.kde.KeyboardLayouts", method);
@@ -224,6 +237,7 @@ private:
     void openMenu() {
         auto* menu = new QMenu(this);
         menu->setAttribute(Qt::WA_DeleteOnClose);
+        menu->setProperty("checks", true);
         for (int i = 0; i < m_layouts.size(); ++i) {
             QAction* a = menu->addAction(m_layouts[i].label + "   " + m_layouts[i].name);
             a->setCheckable(true);

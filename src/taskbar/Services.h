@@ -1,6 +1,6 @@
 #pragma once
 #include "core/Popup.h"
-#include <QDateTime>
+#include <QImage>
 #include <QHash>
 #include <QVector>
 
@@ -19,8 +19,10 @@ public:
 protected:
     void keyPressEvent(QKeyEvent*) override;
 private:
-    struct Clip { QString text; QImage image; QDateTime when; };
+    // Images are kept as PNG bytes plus a small preview: a decoded screenshot is tens of MB.
+    struct Clip { QString text; QByteArray png; QImage thumb; };
     void add(const Clip& c);
+    void addImage(const QByteArray& data, bool isPng, QImage picture = {});
     void capture();
     void fill();
     void paste(int index);

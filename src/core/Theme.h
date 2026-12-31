@@ -14,6 +14,8 @@ public:
     bool dark() const { return m_dark; }
     int roundness() const { return m_roundness; }         // bar buttons and pills, 0 square .. 100 round
     void setRoundness(int percent);
+    int iconAlpha() const { return qRound(pillColor().alphaF() * 100); }   // background behind bar icons
+    void setIconAlpha(int percent);
     QColor accent() const { return m_accent; }            // desktop accent colour (default red)
 
     QColor pillColor() const;      // round buttons and pills on the bar
@@ -45,4 +47,5 @@ private:
     double m_alpha = 0.8;
     bool m_dark = true;
     int m_roundness = 100;
+    int m_iconAlpha = -1;          // -1: follow the panel transparency
 };

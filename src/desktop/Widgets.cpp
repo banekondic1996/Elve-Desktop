@@ -14,12 +14,13 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QPropertyAnimation>
+#include <QGraphicsOpacityEffect>
 #include <QMouseEvent>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QPainter>
 #include <QPlainTextEdit>
-#include <QProgressBar>
 #include <QScrollArea>
 #include <QTime>
 #include <QTimer>
@@ -124,6 +125,41 @@ QIcon transparencyIcon() {
     return QIcon(pm);
 }
 
+// Rounded usage bar with its name and percentage above; turns red when nearly full.
+class Meter : public QWidget {
+public:
+    Meter(const QString& name, const QColor& from, const QColor& to) : m_name(name), m_from(from), m_to(to) {
+        setFixedHeight(32);
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+    }
+    void setValue(int v) { m_value = qBound(0, v, 100); update(); }
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const QColor ink = Theme::instance().textColor();
+        p.setPen(ink);
+        p.drawText(QRect(0, 0, width(), 18), Qt::AlignLeft | Qt::AlignVCenter, m_name);
+        p.drawText(QRect(0, 0, width(), 18), Qt::AlignRight | Qt::AlignVCenter, QString::number(m_value) + '%');
+        const QRectF track(0, 21, width(), 9);
+        QColor back = ink;
+        back.setAlpha(36);
+        p.setPen(Qt::NoPen);
+        p.setBrush(back);
+        p.drawRoundedRect(track, 4.5, 4.5);
+        if (m_value <= 0) return;
+        QLinearGradient fill(0, 0, width(), 0);
+        fill.setColorAt(0, m_value >= 90 ? QColor(255, 120, 90) : m_from);
+        fill.setColorAt(1, m_value >= 90 ? QColor(235, 60, 80) : m_to);
+        p.setBrush(fill);
+        p.drawRoundedRect(QRectF(0, 21, qMax(9.0, width() * m_value / 100.0), 9), 4.5, 4.5);
+    }
+private:
+    QString m_name;
+    QColor m_from, m_to;
+    int m_value = 0;
+};
+
 QString weatherText(int c) {
     if (c == 0) return "☀️ Clear";
     if (c <= 2) return "⛅ Partly cloudy";
@@ -194,6 +230,34 @@ DeskWidget::DeskWidget(Store* store, const QString& id, QWidget* parent) : QWidg
     m_grip->setAttribute(Qt::WA_TransparentForMouseEvents);
     m_grip->resize(14, 14);
     updateChrome(false);
+    if (restingOpacity() < 1) {
+        auto* effect = new QGraphicsOpacityEffect(this);
+        effect->setOpacity(restingOpacity());
+        setGraphicsEffect(effect);
+    }
+}
+
+qreal DeskWidget::restingOpacity() const { return conf()["autofade"].toBool() ? 0.4 : 1.0; }
+
+void DeskWidget::appear() { fadeTo(underMouse() ? 1.0 : restingOpacity(), 0); }
+
+// The effect only exists while the widget is not fully opaque: it costs an offscreen render.
+void DeskWidget::fadeTo(qreal opacity, qreal from) {
+    auto* effect = qobject_cast<QGraphicsOpacityEffect*>(graphicsEffect());
+    const qreal current = from >= 0 ? from : effect ? effect->opacity() : 1.0;
+    if (!effect) {
+        if (current >= 1 && opacity >= 1) return;
+        effect = new QGraphicsOpacityEffect(this);
+        setGraphicsEffect(effect);
+    }
+    for (auto* running : effect->findChildren<QPropertyAnimation*>()) delete running;
+    effect->setOpacity(current);
+    auto* a = new QPropertyAnimation(effect, "opacity", effect);
+    a->setDuration(220);
+    a->setStartValue(current);
+    a->setEndValue(opacity);
+    if (opacity >= 1) connect(a, &QPropertyAnimation::finished, this, [this] { setGraphicsEffect(nullptr); }, Qt::QueuedConnection);
+    a->start();
 }
 
 // A transparent widget shows only its content until the pointer is over it.
@@ -207,8 +271,8 @@ void DeskWidget::updateChrome(bool hover) {
     if (m_type == "todo")
         for (QLineEdit* e : findChildren<QLineEdit*>()) e->setVisible(!bare);
 }
-void DeskWidget::enterEvent(QEnterEvent*) { updateChrome(true); }
-void DeskWidget::leaveEvent(QEvent*) { updateChrome(false); }
+void DeskWidget::enterEvent(QEnterEvent*) { updateChrome(true); fadeTo(1); }
+void DeskWidget::leaveEvent(QEvent*) { updateChrome(false); fadeTo(restingOpacity()); }
 
 QJsonObject DeskWidget::conf() const { return m_store->data["widgets"].toObject()[m_id].toObject(); }
 
@@ -322,10 +386,8 @@ void DeskWidget::build(QVBoxLayout* v) {
         };
         v->addWidget(cal, 1);
     } else if (m_type == "sysmon") {
-        auto* cpu = new QProgressBar;
-        auto* ram = new QProgressBar;
-        cpu->setFormat("CPU %p%");
-        ram->setFormat("RAM %p%");
+        auto* cpu = new Meter("CPU", QColor(64, 196, 255), QColor(84, 130, 255));
+        auto* ram = new Meter("RAM", QColor(170, 120, 255), QColor(236, 104, 200));
         auto last = std::make_shared<std::pair<quint64, quint64>>(0, 0);
         auto* poll = new Live(2000, [cpu, ram, last](Live*) {
             QFile stat("/proc/stat"), mem("/proc/meminfo");
@@ -550,6 +612,10 @@ void DeskWidget::contextMenuEvent(QContextMenuEvent* e) {
         setConf("transparent", !conf()["transparent"].toBool());
         updateChrome(false);
         update();
+    });
+    m->addAction(conf()["autofade"].toBool() ? "Stop auto fade" : "Auto fade until hovered", this, [this] {
+        setConf("autofade", !conf()["autofade"].toBool());
+        fadeTo(underMouse() ? 1.0 : restingOpacity());
     });
     m->addAction("Move to other page", this, [this] { setConf("wpage", 1 - page()); emit changed(); });
     if (m_type == "group") {

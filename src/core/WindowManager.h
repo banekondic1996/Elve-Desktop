@@ -1,4 +1,5 @@
 #pragma once
+#include <QElapsedTimer>
 #include <QObject>
 #include <QString>
 #include <QVector>
@@ -28,6 +29,30 @@ public:
     virtual void activate(const QString& id) = 0;
     virtual void minimize(const QString& id) = 0;
     virtual void close(const QString& id) = 0;
+    // Raise a window while files are dragged; choosing another one undoes the previous choice.
+    void dragActivate(const QString& id) {
+        auto find = [this](const QString& wanted) -> const WinInfo* {
+            for (const WinInfo& w : std::as_const(m_windows))
+                if (w.id == wanted) return &w;
+            return nullptr;
+        };
+        if (!m_dragClock.isValid() || m_dragClock.elapsed() > 30000) {      // a new drag
+            m_dragRaised.clear();
+            m_dragOrigin.clear();
+            for (const WinInfo& w : std::as_const(m_windows))
+                if (w.focused) m_dragOrigin = w.id;
+        }
+        m_dragClock.restart();
+        if (id == m_dragRaised) return;
+        const bool wasMinimized = find(id) && find(id)->minimized;
+        if (!m_dragRaised.isEmpty()) {
+            if (m_dragMinimized) minimize(m_dragRaised);
+            else if (find(m_dragOrigin) && m_dragOrigin != m_dragRaised && m_dragOrigin != id) activate(m_dragOrigin);
+        }
+        m_dragRaised = id;
+        m_dragMinimized = wasMinimized;
+        activate(id);
+    }
     virtual void toggleMaximize(const QString& id) { Q_UNUSED(id); }
     virtual void setReservation(const QString& edge, int size) { Q_UNUSED(edge); Q_UNUSED(size); }
 signals:
@@ -36,4 +61,8 @@ signals:
     void osd(const QString& icon, const QString& label, double level);     // GNOME volume/brightness OSD
 protected:
     QVector<WinInfo> m_windows;
+private:
+    QString m_dragOrigin, m_dragRaised;
+    bool m_dragMinimized = false;
+    QElapsedTimer m_dragClock;
 };

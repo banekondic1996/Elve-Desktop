@@ -12,6 +12,7 @@ public:
     int page() const { return conf()["wpage"].toInt(); }
     static QStringList types();                       // "type:Label"
     static QSize defaultSize(const QString& type);
+    void appear();                                    // fade in from nothing (page switch)
 signals:
     void removeRequested(const QString& id);
     void changed();                                   // moved to another page / ungrouped
@@ -35,6 +36,8 @@ private:
     QString m_id, m_type;
     QWidget* m_grip = nullptr;
     void updateChrome(bool hover);
+    qreal restingOpacity() const;                     // 0.4 for an auto-fading widget left alone
+    void fadeTo(qreal opacity, qreal from = -1);
     class QLabel* m_title = nullptr;
     QList<QWidget*> m_buttons;
     class QToolButton* m_gear = nullptr;

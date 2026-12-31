@@ -4,6 +4,9 @@
 #include <QTimer>
 #include <QProcess>
 #include "Backends.h"
+#include "core/Config.h"
+#include <QDBusArgument>
+#include <QDBusServiceWatcher>
 #include "wlr-foreign-toplevel-management-unstable-v1.h"
 
 #include <QCoreApplication>
@@ -217,7 +220,7 @@ callDBus(S,P,S,'Reset');
 workspace.windowList().forEach(hook);
 workspace.windowAdded.connect(hook);
 workspace.windowRemoved.connect(function(w){callDBus(S,P,S,'Remove',String(w.internalId));});
-[['clipboard','Meta+V'],['window-next','Alt+Tab'],['window-prev','Alt+Shift+Tab']].forEach(function(k){
+[['launcher',''],['search',''],['clipboard','Meta+V'],['window-next','Alt+Tab'],['window-prev','Alt+Shift+Tab']].forEach(function(k){
   registerShortcut('Elve '+k[0],'Elve shell: '+k[0],k[1],function(){callDBus(S,P,S,'Hotkey',k[0]);});});
 )JS";
 
@@ -249,16 +252,49 @@ static void setKeys(const QStringList& action, const QList<int>& keys) {
     accel("setForeignShortcut", {action, QVariant::fromValue(keys)});
 }
 
-// Meta+V normally belongs to Plasma's clipboard. Borrow it while we run.
-void KWinBackend::takeClipboardKey() {
-    const int key = QKeyCombination(Qt::MetaModifier, Qt::Key_V).toCombined();
+static QStringList ourAction(const QString& id) { return {"kwin", "Elve " + id, "KWin", "Elve shell: " + id}; }
+
+// Meta and Meta+V normally belong to Plasma's launcher and clipboard. Borrow them while we run;
+// kglobalaccel remembers this on disk, so the previous owners are written down too.
+void KWinBackend::borrowKey(int key, const QString& id) {
     const QStringList owner = accel("action", {key}).arguments().value(0).toStringList();
-    const QString ours = "Elve clipboard";
-    if (owner.size() == 4 && owner[1] != ours && !owner[1].isEmpty()) {
-        m_borrowed = owner;
-        setKeys(owner, {});
+    if (owner.size() == 4 && !owner[1].isEmpty() && owner[1] != ourAction(id)[1]) {
+        const QDBusMessage reply = accel("shortcut", {owner});
+        const QList<int> keys = qdbus_cast<QList<int>>(reply.arguments().value(0));
+        QJsonArray list, rest;
+        QList<int> others;
+        for (int k : keys) { list.append(k); if (k != key) others.append(k); }
+        for (const QJsonValue& v : std::as_const(m_borrowed))
+            if (v["key"].toInt() != key) rest.append(v);
+        rest.append(QJsonObject{{"key", key}, {"owner", QJsonArray::fromStringList(owner)}, {"keys", list}});
+        m_borrowed = rest;
+        Config::write("borrowed_keys.json", m_borrowed);
+        setKeys(owner, others);
     }
-    setKeys({"kwin", ours, "KWin", "Elve shell: clipboard"}, {key});
+    setKeys(ourAction(id), {key});
+}
+
+void KWinBackend::borrowKeys() {
+    m_borrowed = Config::readArray("borrowed_keys.json");
+    borrowKey(int(Qt::Key_Meta), "launcher");
+    borrowKey(QKeyCombination(Qt::MetaModifier, Qt::Key_V).toCombined(), "clipboard");
+    borrowKey(QKeyCombination(Qt::MetaModifier, Qt::Key_F).toCombined(), "search");
+}
+
+void KWinBackend::returnKeys() {
+    if (m_borrowed.isEmpty()) return;
+    setKeys(ourAction("launcher"), {});
+    setKeys(ourAction("clipboard"), {});
+    setKeys(ourAction("search"), {});
+    for (const QJsonValue& v : std::as_const(m_borrowed)) {
+        QStringList owner;
+        for (const QJsonValue& part : v["owner"].toArray()) owner << part.toString();
+        QList<int> keys;
+        for (const QJsonValue& k : v["keys"].toArray()) keys << k.toInt();
+        setKeys(owner, keys);
+    }
+    m_borrowed = {};
+    QFile::remove(Config::path("borrowed_keys.json"));
 }
 
 static void startPlasmaShell() {
@@ -266,29 +302,42 @@ static void startPlasmaShell() {
         QProcess::startDetached("plasmashell", {});
 }
 
+void KWinBackend::quitPlasma() {
+    if (!m_plasmaWatch || !QDBusConnection::sessionBus().interface()->isServiceRegistered("org.kde.plasmashell")) return;
+    m_stoppedPlasma = true;
+    // What kquitapp6 does; systemd does not restart a clean exit.
+    QDBusConnection::sessionBus().call(QDBusMessage::createMethodCall(
+                                           "org.kde.plasmashell", "/MainApplication", "org.qtproject.Qt.QCoreApplication", "quit"),
+                                       QDBus::NoBlock);
+}
+
 void KWinBackend::start() {
     // The old shell replaced Plasma's panel, desktop, notifications and clipboard applet.
-    if (replaceDesktop && QDBusConnection::sessionBus().interface()->isServiceRegistered("org.kde.plasmashell")) {
-        m_stoppedPlasma = true;
-        // What kquitapp6 does; systemd does not restart a clean exit.
-        QDBusConnection::sessionBus().call(QDBusMessage::createMethodCall(
-                                               "org.kde.plasmashell", "/MainApplication", "org.qtproject.Qt.QCoreApplication", "quit"),
-                                           QDBus::NoBlock);
+    // Plasma may also turn up after us (we started early at login, or it was still restarting),
+    // which would leave its panel behind ours. So watch for it, not only look once.
+    if (replaceDesktop) {
+        m_plasmaWatch = new QDBusServiceWatcher("org.kde.plasmashell", QDBusConnection::sessionBus(),
+                                                QDBusServiceWatcher::WatchForRegistration, this);
+        connect(m_plasmaWatch, &QDBusServiceWatcher::serviceRegistered, this, [this] {
+            // It takes the name before it can answer: ask once it is up, and again if it stayed.
+            for (int delay : {1000, 4000, 12000}) QTimer::singleShot(delay, this, [this] { quitPlasma(); });
+        });
+        quitPlasma();
+        for (int delay : {4000, 12000}) QTimer::singleShot(delay, this, [this] { quitPlasma(); });
     }
     QDBusConnection bus = QDBusConnection::sessionBus();
     bus.registerObject("/KWin", this, QDBusConnection::ExportScriptableSlots);
     bus.registerService("org.elve.KWin");
     runScript(QString(kKWinScript).replace("SELF", QString::number(QCoreApplication::applicationPid())), "elveShell");
     // After the script has registered its action, and after plasmashell let go of its keys.
-    QTimer::singleShot(2500, this, [this] { takeClipboardKey(); });
+    QTimer::singleShot(2500, this, [this] { borrowKeys(); });
 }
 
 void KWinBackend::stop() {
+    delete m_plasmaWatch;                 // we are about to bring Plasma back ourselves
+    m_plasmaWatch = nullptr;
     scripting("unloadScript", {"elveShell"});
-    if (!m_borrowed.isEmpty()) {
-        setKeys({"kwin", "Elve clipboard", "KWin", "Elve shell: clipboard"}, {});
-        setKeys(m_borrowed, {QKeyCombination(Qt::MetaModifier, Qt::Key_V).toCombined()});
-    }
+    returnKeys();
     if (m_stoppedPlasma) startPlasmaShell();
 }
 

@@ -22,7 +22,6 @@ public:
     int windowCount = 0;
     bool focusedApp = false;
     bool flat = false;       // no pill behind it (inside the tray pill)
-    bool outlined = false;
     QString key;             // task buttons: group key
 signals:
     void rightClicked(const QPoint& globalPos);
@@ -61,6 +60,15 @@ private:
     class Preview* m_preview = nullptr;
     void dragOverTask(BarButton* button, const QString& key, bool entered);
     void updateBattery();
+    void clockMenu(const QPoint& pos);
+    // "New style": a full-width bar with a centred dock and flat buttons.
+    bool modern() const;
+    int cellSize() const;
+    void arrangeBar();                       // widget order for the chosen style
+    void settleBar();                        // keep the dock centred, repaint, move the blur
+    QWidget *m_pill = nullptr, *m_control = nullptr, *m_side = nullptr, *m_find = nullptr, *m_keyboard = nullptr;
+    class QSpacerItem *m_leftGap = nullptr, *m_rightGap = nullptr;
+    bool m_settling = false;
     BarButton* m_battery = nullptr;
     class QTimer* m_dragFocus = nullptr;
     QString m_dragKey;

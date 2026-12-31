@@ -18,6 +18,7 @@
 #include <QTimer>
 #include <csignal>
 #include <cstdio>
+#include <malloc.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -53,6 +54,13 @@ int main(int argc, char** argv) {
     const bool gnome = qgetenv("ELVE_COMPOSITOR") == "mutter" || (qEnvironmentVariableIsEmpty("ELVE_COMPOSITOR") && desktopEnv.contains("gnome"));
     qputenv("ELVE_SAVED_QPA", qgetenv("QT_QPA_PLATFORM"));
     if (gnome && !qEnvironmentVariableIsEmpty("DISPLAY")) qputenv("QT_QPA_PLATFORM", "xcb");
+
+#ifdef __GLIBC__
+    // Pixmaps and process output are big, short-lived buffers. Left alone glibc raises its mmap
+    // threshold to their size and keeps the freed memory; pin it so they go back to the system.
+    mallopt(M_MMAP_THRESHOLD, 128 * 1024);
+    mallopt(M_ARENA_MAX, 2);
+#endif
 
     QApplication app(argc, argv);
     app.setApplicationName("elve-shell");
@@ -107,6 +115,12 @@ int main(int argc, char** argv) {
         if (cli.isSet(show)) QTimer::singleShot(900, taskbar, [taskbar, p = cli.value(show)] { taskbar->showPanel(p); });
     }
     if (!cli.isSet(noDesktop)) Modules::createDesktop()->show();
+
+#ifdef __GLIBC__
+    QTimer trim;                                       // hand freed heap pages back now and then
+    QObject::connect(&trim, &QTimer::timeout, &app, [] { malloc_trim(0); });
+    trim.start(120000);
+#endif
 
     return app.exec();
 }

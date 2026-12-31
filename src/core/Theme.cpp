@@ -17,6 +17,7 @@ Theme::Theme() {
     m_alpha = qBound(0.0, o.value("surfaceAlpha").toDouble(0.8), 0.99);
     m_dark = o.value("dark").toBool(true);
     m_roundness = qBound(0, o.value("roundness").toInt(100), 100);
+    m_iconAlpha = qBound(-1, o.value("iconAlpha").toInt(-1), 100);
     const QJsonObject acc = Config::readObject("accent-color.json");
     if (QColor c(acc.value("accentColor").toString()); c.isValid()) m_accent = c;
     apply();
@@ -24,7 +25,7 @@ Theme::Theme() {
 
 void Theme::save() {
     Config::write("theme.json", QJsonObject{{"surfaceColor", m_surface.name()},
-                                            {"surfaceAlpha", m_alpha}, {"dark", m_dark}, {"roundness", m_roundness}});
+                                            {"surfaceAlpha", m_alpha}, {"dark", m_dark}, {"roundness", m_roundness}, {"iconAlpha", m_iconAlpha}});
 }
 
 void Theme::apply() {
@@ -33,7 +34,7 @@ void Theme::apply() {
 
 QColor Theme::pillColor() const {
     QColor c = m_dark ? QColor(87, 87, 87) : QColor(138, 138, 138);
-    c.setAlphaF(m_dark ? m_alpha : 0.92);
+    c.setAlphaF(m_iconAlpha >= 0 ? m_iconAlpha / 100.0 : m_dark ? m_alpha : 0.92);
     return c;
 }
 QColor Theme::panelColor() const {
@@ -53,6 +54,7 @@ QColor Theme::borderColor() const { return m_dark ? QColor(255, 255, 255, 36) : 
 void Theme::setSurface(const QColor& c) { if (c.isValid() && c != m_surface) { m_surface = c; save(); apply(); emit changed(); } }
 void Theme::setAlpha(double a) { a = qBound(0.0, a, 0.99); if (a != m_alpha) { m_alpha = a; save(); apply(); emit changed(); } }
 void Theme::setDark(bool d) { if (d != m_dark) { m_dark = d; save(); apply(); emit changed(); } }
+void Theme::setIconAlpha(int a) { a = qBound(0, a, 100); if (a != m_iconAlpha) { m_iconAlpha = a; save(); emit changed(); } }
 void Theme::setRoundness(int r) { r = qBound(0, r, 100); if (r != m_roundness) { m_roundness = r; save(); emit changed(); } }
 void Theme::setAccent(const QColor& c) {
     if (!c.isValid() || c == m_accent) return;
@@ -68,9 +70,14 @@ QString Theme::styleSheet() const {
                   accent = m_accent.name();
     return QString(
         "QWidget { color: %1; font-size: 13px; }"
+        "QDialog { background: %6; }"          // message boxes and prompts: light text needs our background
+        // Fusion draws a pale tick on a pale box here, so ticked options looked off.
+        "QDialog QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid %2; border-radius: 5px; background: transparent; }"
+        "QDialog QCheckBox::indicator:checked { image: url(:/assets/check.svg); background: %7; border-color: %7; }"
         "QToolTip { background: %6; color: %1; border: 1px solid %5; border-radius: 6px; padding: 4px 8px; }"
         "QMenu { background: %6; border: 1px solid %5; border-radius: 8px; padding: 4px 0; }"
-        "QMenu::item { padding: 8px 30px 8px 40px; background: transparent; }"
+        "QMenu::item { padding: 8px 30px 8px 14px; background: transparent; }"
+        "QMenu[checks=\"true\"]::item { padding-left: 40px; }"     // only menus with check marks need the gutter
         "QMenu::indicator { width: 16px; height: 16px; left: 14px; }"
         "QMenu::indicator:unchecked { image: none; border: 1px solid %2; border-radius: 5px; width: 14px; height: 14px; }"
         "QMenu::indicator:checked { image: url(:/assets/check.svg); background: %7; border: 1px solid %7; border-radius: 5px; width: 14px; height: 14px; }"

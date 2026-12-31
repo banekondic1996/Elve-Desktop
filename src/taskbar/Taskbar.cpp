@@ -1,3 +1,5 @@
+#include <functional>
+#include <QSpacerItem>
 #include <QContextMenuEvent>
 #include "Taskbar.h"
 #include "Preview.h"
@@ -28,6 +30,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
+#include <QInputDialog>
 #include <QMenu>
 #include <QMimeData>
 #include <QPointer>
@@ -54,8 +57,26 @@ void BarButton::paintEvent(QPaintEvent*) {
     const Theme& t = Theme::instance();
     p.setOpacity(dimmed ? 0.5 : 1.0);
     const bool hot = underMouse() || isDown();
-    if (!flat || hot) {
-        p.setPen(outlined ? QPen(QColor(255, 255, 255, 56)) : QPen(Qt::NoPen));
+    const bool modern = qApp->property("elveModern").toBool();
+    const QColor ink = t.dark() ? QColor(255, 255, 255) : QColor(0, 0, 0);
+    if (modern) {
+        if (property("sliver").toBool()) {                    // Show Desktop: a slim handle
+            QColor c = ink;
+            c.setAlpha(hot ? 190 : 70);
+            p.setPen(Qt::NoPen);
+            p.setBrush(c);
+            p.drawRoundedRect(QRectF(width() / 2.0 - 2, 2, 4, height() - 4), 2, 2);
+            return;
+        }
+        QColor c = focusedApp ? t.accent() : ink;            // flat until hovered or in front
+        c.setAlpha(focusedApp ? (hot ? 80 : 55) : (hot ? 34 : 0));
+        if (property("filled").toBool()) c = hot ? QColor(105, 105, 105) : t.pillColor();   // sidebar, search, calendar
+        const qreal r = qMin(width(), height()) * 0.32 * t.roundness() / 100.0;
+        p.setPen(Qt::NoPen);
+        p.setBrush(c);
+        p.drawRoundedRect(rect(), r, r);
+    } else if (!flat || hot) {
+        p.setPen(Qt::NoPen);
         p.setBrush(hot ? QColor(105, 105, 105) : t.pillColor());
         const qreal r = qMin(width(), height()) / 2.0 * t.roundness() / 100.0;
         p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), r, r);
@@ -64,12 +85,29 @@ void BarButton::paintEvent(QPaintEvent*) {
         QRect r({0, 0}, iconSize());
         r.moveCenter(rect().center());
         icon().paint(&p, r);
+    } else if (modern && property("twoLine").toBool() && text().contains('\n')) {
+        QFont f = font();                                     // time over date
+        f.setPixelSize(qBound(11, height() / 2, 17));
+        f.setWeight(QFont::DemiBold);
+        p.setFont(f);
+        p.setPen(t.textColor());
+        p.drawText(QRect(0, 0, width(), height() * 56 / 100), Qt::AlignHCenter | Qt::AlignBottom, text().section('\n', 0, 0));
+        f.setPixelSize(qBound(9, height() / 3, 12));
+        f.setWeight(QFont::Normal);
+        p.setFont(f);
+        p.setPen(t.dimTextColor());
+        p.drawText(QRect(0, height() * 58 / 100, width(), height() * 42 / 100), Qt::AlignHCenter | Qt::AlignTop, text().section('\n', 1));
     } else {
         p.setPen(t.textColor());
         p.drawText(rect(), Qt::AlignCenter, text());
     }
     p.setOpacity(1.0);
-    if (windowCount > 0) {                       // running marker: up to three dots
+    if (windowCount > 0 && modern) {             // running marker: a bar, long when in front
+        const qreal w = focusedApp ? 14 : windowCount > 1 ? 9 : 5;
+        p.setPen(Qt::NoPen);
+        p.setBrush(focusedApp ? t.accent() : t.dimTextColor());
+        p.drawRoundedRect(QRectF((width() - w) / 2, height() - 3, w, 3), 1.5, 1.5);
+    } else if (windowCount > 0) {                // running marker: up to three dots
         p.setPen(Qt::NoPen);
         p.setBrush(focusedApp ? t.accent() : t.dimTextColor());
         const int n = qMin(windowCount, 3);
@@ -163,9 +201,20 @@ public:
 class BarSurface : public QWidget {
 public:
     int radius = 0;
+    std::function<void()> relaid;
     using QWidget::QWidget;
+    bool event(QEvent* e) override {
+        const bool handled = QWidget::event(e);
+        if (e->type() == QEvent::LayoutRequest && relaid) relaid();
+        return handled;
+    }
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
+        // Replace what was there: the bar is translucent, so anything left in the buffer shows
+        // through as a second, ghost bar.
+        p.setCompositionMode(QPainter::CompositionMode_Source);
+        p.fillRect(rect(), Qt::transparent);
+        p.setCompositionMode(QPainter::CompositionMode_SourceOver);
         p.setPen(Qt::NoPen);
         p.setRenderHint(QPainter::Antialiasing);
         p.setBrush(Theme::instance().panelColor());
@@ -178,6 +227,7 @@ class Pill : public QWidget {
 public:
     using QWidget::QWidget;
     void paintEvent(QPaintEvent*) override {
+        if (qApp->property("elveModern").toBool()) return;
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         p.setPen(Qt::NoPen);
@@ -284,6 +334,7 @@ void Taskbar::buildBar() {
     connect(menu, &BarButton::clicked, this, [this, menu] { togglePanel("appmenu", menu); });
 
     auto* pill = new Pill(m_bar);
+    m_pill = pill;
     m_trayLayout = new QBoxLayout(QBoxLayout::LeftToRight, pill);
     m_trayLayout->setContentsMargins(8, 0, 8, 0);
     m_trayLayout->setSpacing(2);
@@ -318,22 +369,21 @@ void Taskbar::buildBar() {
     m_tray = new Tray(pill);
     m_trayLayout->addWidget(m_tray, 0, Qt::AlignCenter);
     m_trayLayout->insertWidget(0, m_tray->overflowButton(), 0, Qt::AlignCenter);   // the arrow leads the pill
-    m_layout->addWidget(pill, 0, Qt::AlignCenter);
 
     auto* control = button(":/assets/toggle.png", "Control center");
     connect(control, &BarButton::clicked, this, [this, control] { togglePanel("control", control); });
-    m_layout->addWidget(control, 0, Qt::AlignCenter);
+    m_control = control;
 
     auto* side = button(":/assets/sidebar.png", "Edgy sidebar on/off");
     side->setObjectName("edgy");
     connect(side, &BarButton::clicked, this, [this, side] {
         QMetaObject::invokeMethod(m_edgy, "toggleEnabled");
     });
-    m_layout->addWidget(side, 0, Qt::AlignCenter);
+    m_side = side;
 
     auto* find = button(":/assets/search.png", "Search");
     connect(find, &BarButton::clicked, this, [this] { showPanel("search"); });
-    m_layout->addWidget(find, 0, Qt::AlignCenter);
+    m_find = find;
 
     m_taskArea = new QWidget(m_bar);
     m_taskLayout = new QBoxLayout(QBoxLayout::LeftToRight, m_taskArea);
@@ -342,18 +392,18 @@ void Taskbar::buildBar() {
     m_taskLayout->addStretch();
     m_taskLayout->addWidget(menu, 0, Qt::AlignCenter);
     m_taskLayout->addStretch();
-    m_layout->addWidget(m_taskArea, 1);
 
-    m_layout->addWidget(Modules::createKeyboardLayoutButton(m_bar), 0, Qt::AlignCenter);
+    m_keyboard = Modules::createKeyboardLayoutButton(m_bar);
 
     m_clock = new BarButton(m_bar);
     connect(m_clock, &QToolButton::clicked, this, [this] { togglePanel("calendar", m_clock); });
-    m_layout->addWidget(m_clock, 0, Qt::AlignCenter);
+    connect(static_cast<BarButton*>(m_clock), &BarButton::rightClicked, this, &Taskbar::clockMenu);
 
     m_desk = button(QString(), "Show Desktop");
-    m_desk->outlined = true;
     connect(m_desk, &BarButton::clicked, this, &Taskbar::showDesktop);
-    m_layout->addWidget(m_desk, 0, Qt::AlignCenter);
+    auto* surface = static_cast<BarSurface*>(m_bar);
+    surface->relaid = [this] { settleBar(); };
+    arrangeBar();
 
     Surface::Spec s;
     s.anchors = Qt::LeftEdge | Qt::RightEdge | Qt::BottomEdge;
@@ -362,7 +412,8 @@ void Taskbar::buildBar() {
     s.scope = "elve-taskbar";
     Surface::configure(m_window, s);
     Blur::attach(m_window, [this] {
-        return m_bar->isHidden() ? QRegion() : Blur::rounded(m_bar->geometry(), setting("radius", 0));
+        if (m_bar->isHidden()) return QRegion();
+        return Blur::rounded(m_bar->geometry(), modern() ? 0 : setting("radius", 0));
     });
 
     auto* tick = new QTimer(this);
@@ -374,25 +425,114 @@ void Taskbar::buildBar() {
     tick->start(0);
 }
 
+bool Taskbar::modern() const { return m_settings["style"].toString() == "modern"; }
+
+int Taskbar::cellSize() const {
+    const int thick = qBound(32, setting("size", 43), 150);
+    return qBound(22, thick * qBound(50, setting("buttons", 66), 92) / 100, thick - 4);
+}
+
+void Taskbar::arrangeBar() {
+    while (QLayoutItem* item = m_layout->takeAt(0)) delete item;      // the widgets stay
+    m_leftGap = m_rightGap = nullptr;
+    auto add = [this](QWidget* w) { m_layout->addWidget(w, 0, Qt::AlignCenter); };
+    auto gap = [this] {
+        auto* s = new QSpacerItem(0, 0, QSizePolicy::Fixed, QSizePolicy::Fixed);
+        m_layout->addItem(s);
+        return s;
+    };
+    if (modern()) {
+        add(m_side); add(m_find);
+        m_leftGap = gap();
+        m_layout->addWidget(m_taskArea, 1);
+        m_rightGap = gap();
+        add(m_pill); add(m_keyboard); add(m_control); add(m_clock); add(m_desk);
+    } else {
+        add(m_pill); add(m_control); add(m_side); add(m_find);
+        m_layout->addWidget(m_taskArea, 1);
+        add(m_keyboard); add(m_clock); add(m_desk);
+    }
+}
+
+void Taskbar::settleBar() {
+    if (m_settling) return;
+    m_settling = true;
+    QTimer::singleShot(0, this, [this] {
+        m_settling = false;
+        if (modern() && m_leftGap) {
+            const bool vertical = m_layout->direction() == QBoxLayout::TopToBottom;
+            auto length = [&](const QList<QWidget*>& widgets) {
+                int sum = 0;
+                for (QWidget* w : widgets)
+                    if (w && !w->isHidden()) {
+                        const QSize s = w->minimumSize().expandedTo(w->sizeHint()).boundedTo(w->maximumSize());
+                        sum += (vertical ? s.height() : s.width()) + m_layout->spacing();
+                    }
+                return sum;
+            };
+            const int left = length({m_side, m_find});
+            const int right = length({m_pill, m_keyboard, m_control, m_clock, m_desk});
+            auto set = [&](QSpacerItem* s, int v) {
+                if ((vertical ? s->sizeHint().height() : s->sizeHint().width()) == v) return false;
+                s->changeSize(vertical ? 0 : v, vertical ? v : 0, QSizePolicy::Fixed, QSizePolicy::Fixed);
+                return true;
+            };
+            const bool a = set(m_leftGap, qMax(0, right - left)), b = set(m_rightGap, qMax(0, left - right));
+            if (a || b) m_layout->invalidate();
+            m_layout->activate();
+            m_taskLayout->activate();
+        }
+        m_bar->update();
+        Blur::refresh();
+    });
+}
+
 void Taskbar::updateClock() {
     const QDateTime now = QDateTime::currentDateTime();
     const bool vertical = m_layout->direction() == QBoxLayout::TopToBottom;
-    QString format = QLocale().timeFormat(QLocale::ShortFormat);
-    format.remove(":ss");   // the clock only ticks once a minute
-    const QString time = QLocale().toString(now.time(), format);
-    const QString full = QLocale().toString(now.date(), "d MMMM ") + now.toString("H:mm");
-    m_clock->setText(vertical ? time + '\n' + now.toString("dd.MM") : full);
+    const QString format = m_settings["clockFormat"].toString("d MMMM H:mm");
+    const QString full = QLocale().toString(now, format);
+    const QString time = now.toString(format.contains("AP", Qt::CaseInsensitive) ? "h:mm AP" : "H:mm");
+    const bool twoLine = modern() && format == "d MMMM H:mm";                 // the default format only
+    const QString date = QLocale().toString(now.date(), "ddd d MMM");
+    m_clock->setProperty("twoLine", twoLine);
+    m_clock->setText(vertical ? time + '\n' + now.toString("dd.MM") : twoLine ? time + '\n' + date : full);
     m_clock->setToolTip(QLocale().toString(now.date(), QLocale::LongFormat));
-    const int w = vertical ? m_bar->width() - 8 : m_clock->fontMetrics().horizontalAdvance(full) + 22;
-    m_clock->setFixedSize(qMax(30, w), vertical ? 44 : 25);
+    const QFontMetrics fm = m_clock->fontMetrics();
+    const int w = vertical ? qMin(m_bar->width(), qBound(32, setting("size", 43), 150)) - 8
+                  : twoLine ? qMax(fm.horizontalAdvance(date), fm.horizontalAdvance(time) + 12) + 14
+                            : fm.horizontalAdvance(full) + 22;
+    m_clock->setFixedSize(qMax(30, w), vertical ? 44 : twoLine ? cellSize() : cellSize() - 4);  // classic: as Show Desktop
     m_clock->update();
+}
+
+void Taskbar::clockMenu(const QPoint& pos) {
+    auto* menu = new QMenu;                // no parent: see popupBesideBar
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    const QString current = m_settings["clockFormat"].toString("d MMMM H:mm");
+    auto apply = [this](const QString& format) {
+        setSetting("clockFormat", format);
+        updateClock();
+    };
+    const QDateTime now = QDateTime::currentDateTime();
+    for (const QString format : {"d MMMM H:mm", "ddd d MMM H:mm", "dd.MM.yyyy H:mm", "yyyy-MM-dd H:mm", "H:mm", "h:mm AP", "d MMMM h:mm AP"})
+        menu->addAction(QLocale().toString(now, format) + (format == current ? "   ✓" : ""), this, [apply, format] { apply(format); });
+    menu->addSeparator();
+    menu->addAction("Custom format…", this, [apply, current] {
+        bool ok = false;
+        const QString format = QInputDialog::getText(nullptr, "Clock format",
+            "d day, M month, yyyy year, H or h hour, mm minute, AP:", QLineEdit::Normal, current, &ok);
+        if (ok && !format.trimmed().isEmpty()) apply(format);
+    });
+    popupBesideBar(menu, m_clock);
 }
 
 void Taskbar::applyGeometry() {
     const QString pos = m_settings["position"].toString("bottom");
+    qApp->setProperty("elveBar", pos);
     const bool vertical = pos == "left" || pos == "right";
     const int thick = qBound(32, setting("size", 43), 150);
-    const int widthPct = qBound(30, setting("width", 100), 100);
+    const int widthPct = modern() ? 100 : qBound(30, setting("width", 100), 100);   // new style: edge to edge
     const QRect screen = QGuiApplication::primaryScreen()->geometry();
     const bool hidden = m_hidden && m_settings["autoHide"].toBool();
 
@@ -401,6 +541,7 @@ void Taskbar::applyGeometry() {
     s.layer = Surface::Layer::Top;
     const int length = vertical ? screen.height() : screen.width();
     const int margin = length * (100 - widthPct) / 200;
+    qApp->setProperty("elveModern", modern());
     const int depth = hidden ? 2 : thick;
     if (pos == "top") s.anchors = Qt::TopEdge | Qt::LeftEdge | Qt::RightEdge;
     else if (pos == "left") s.anchors = Qt::LeftEdge | Qt::TopEdge | Qt::BottomEdge;
@@ -412,31 +553,40 @@ void Taskbar::applyGeometry() {
     Surface::update(m_window, s);
 
     auto* surface = static_cast<BarSurface*>(m_bar);
-    surface->radius = setting("radius", 0);
+    surface->radius = modern() ? 0 : setting("radius", 0);
     m_bar->setVisible(!hidden);
     m_bar->setGeometry(0, 0, vertical ? thick : s.size.width(), vertical ? s.size.height() : thick);
 
     m_layout->setDirection(vertical ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
     m_taskLayout->setDirection(vertical ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-    m_layout->setContentsMargins(vertical ? QMargins(2, 8, 2, 8) : QMargins(10, 2, 10, 2));
-    const int cell = qMax(24, int(thick * 0.66)), icon = qMax(16, int(cell * 0.8));
+    if (modern()) m_layout->setContentsMargins(vertical ? QMargins(2, 10, 2, 6) : QMargins(10, 2, 6, 2));
+    else m_layout->setContentsMargins(vertical ? QMargins(2, 8, 2, 8) : QMargins(10, 2, 10, 2));
+    const int cell = cellSize(), icon = qMax(16, int(cell * (modern() ? 0.74 : 0.8)));
     m_trayLayout->setDirection(vertical ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-    m_trayLayout->setContentsMargins(vertical ? QMargins(0, 8, 0, 8) : QMargins(8, 0, 8, 0));
+    const int side = modern() ? 0 : 8;
+    m_trayLayout->setContentsMargins(vertical ? QMargins(0, side, 0, side) : QMargins(side, 0, side, 0));
     for (BarButton* b : std::as_const(m_fixed)) {
         b->setFixedSize(cell, cell);
         b->setIconSize({icon, icon});
     }
-    m_desk->setFixedSize(cell + 4, cell - 4);
+    for (QWidget* w : {m_side, m_find, static_cast<QWidget*>(m_clock)}) { w->setProperty("filled", modern()); w->update(); }
+    m_desk->setProperty("sliver", modern());
+    if (!modern()) m_desk->setFixedSize(cell + 4, cell - 4);
+    else m_desk->setFixedSize(vertical ? QSize(cell, 10) : QSize(10, cell));
+    m_keyboard->setProperty("modern", modern());
+    m_keyboard->setFixedSize(cell + 4, cell - 4);
     for (BarButton* b : std::as_const(m_buttons)) {
         b->setFixedSize(cell, cell);
         b->setIconSize({icon, icon});
     }
-    m_tray->setLayoutDirection_(vertical, qBound(14, thick / 3, 32));
+    m_tray->setLayoutDirection_(vertical, qBound(14, cell / 2, 48));
     updateClock();
 
     const bool reserved = !m_settings["autoHide"].toBool();
     Shell::instance().setBarGeometry({pos, thick, reserved ? thick : 0});
     Shell::instance().windows->setReservation(pos, reserved ? thick : 0);
+    arrangeBar();
+    rebuildTasks();                                                  // the launcher's place depends on the style
     Blur::refresh();
 }
 
@@ -556,7 +706,8 @@ void Taskbar::rebuildTasks() {
         b->setToolTip(t.windows.isEmpty() ? name : QString());   // open windows get thumbnails instead
         b->windowCount = t.windows.size();
         b->dimmed = t.windows.isEmpty();
-        if (m_taskLayout->indexOf(b) != i + 1) m_taskLayout->insertWidget(i + 1, b);   // 0 is the stretch
+        const int at = i + 1;                                        // 0 is the stretch
+        if (m_taskLayout->indexOf(b) != at) m_taskLayout->insertWidget(qMin(at, m_taskLayout->count() - 1), b);
         b->show();
         b->update();
     }
@@ -570,10 +721,10 @@ void Taskbar::rebuildTasks() {
         m_taskLayout->insertWidget(middle, launcher, 0, Qt::AlignCenter);
     }
     if (created) {
-        const int thick = qBound(32, setting("size", 43), 150);
-        const int cell = qMax(24, int(thick * 0.66)), icon = qMax(16, int(cell * 0.8));
+        const int cell = cellSize(), icon = qMax(16, int(cell * (modern() ? 0.74 : 0.8)));
         for (BarButton* b : std::as_const(m_buttons)) { b->setFixedSize(cell, cell); b->setIconSize({icon, icon}); }
     }
+    settleBar();
 }
 
 void Taskbar::reorder(const QString& key, const QPoint& globalPos) {
@@ -612,7 +763,7 @@ void Taskbar::dragOverTask(BarButton* b, const QString& key, bool entered) {
         m_dragFocus->setInterval(450);
         connect(m_dragFocus, &QTimer::timeout, this, [this] {
             for (const Task& t : tasks())
-                if (t.key == m_dragKey && t.windows.size() == 1) Shell::instance().windows->activate(t.windows[0].id);
+                if (t.key == m_dragKey && t.windows.size() == 1) Shell::instance().windows->dragActivate(t.windows[0].id);
         });
     }
     if (!entered) {
@@ -907,8 +1058,10 @@ void Taskbar::openSettings() {
     connect(position, &QComboBox::currentTextChanged, dlg, [this](const QString& p) { setSetting("position", p); });
     form->addRow("Taskbar position", position);
     slider("Taskbar size", 40, 150, setting("size", 43), [this](int v) { setSetting("size", v); });
+    slider("Button size", 50, 92, setting("buttons", 66), [this](int v) { setSetting("buttons", v); });
     slider("Bar width", 30, 100, setting("width", 100), [this](int v) { setSetting("width", v); });
     slider("Border radius", 0, 30, setting("radius", 0), [this](int v) { setSetting("radius", v); });
+    slider("Icon background opacity", 0, 100, Theme::instance().iconAlpha(), [](int v) { Theme::instance().setIconAlpha(v); });
     slider("Icon roundness", 0, 100, Theme::instance().roundness(), [](int v) { Theme::instance().setRoundness(v); });
     auto check = [&](const QString& label, bool on, auto apply) {
         auto* c = new QCheckBox;
@@ -916,6 +1069,7 @@ void Taskbar::openSettings() {
         connect(c, &QCheckBox::toggled, dlg, apply);
         form->addRow(label, c);
     };
+    check("New style", modern(), [this](bool on) { setSetting("style", on ? "modern" : "classic"); });
     check("Auto-hide taskbar", m_settings["autoHide"].toBool(), [this](bool on) {
         m_hidden = false;
         setSetting("autoHide", on);
@@ -985,7 +1139,7 @@ void Taskbar::togglePanel(const QString& name, QWidget* anchor) {
         const QRect screen = QGuiApplication::primaryScreen()->geometry();
         const QString pos = m_settings["position"].toString("bottom");
         QPoint origin = screen.topLeft();
-        const int margin = (100 - qBound(30, setting("width", 100), 100));
+        const int margin = modern() ? 0 : (100 - qBound(30, setting("width", 100), 100));
         if (pos == "bottom" || pos == "top") origin.rx() += screen.width() * margin / 200;
         else origin.ry() += screen.height() * margin / 200;
         if (pos == "bottom") origin.ry() += screen.height() - m_window->height();

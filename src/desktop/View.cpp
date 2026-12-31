@@ -21,6 +21,8 @@
 #include <QInputDialog>
 #include <QJsonArray>
 #include <QLineEdit>
+#include <QFocusEvent>
+#include <QToolButton>
 #include <QGraphicsOpacityEffect>
 #include <QMenu>
 #include <QPropertyAnimation>
@@ -155,11 +157,15 @@ protected:
         p.drawPixmap(0, 0, m_wall);
         if (!m_store.flag("showIcons", true)) return;
         if (m_ghost.col >= 0) {
-            p.setPen(QPen(Theme::instance().accent(), 1, Qt::DashLine));
+            p.setPen(QPen(Theme::instance().accent(), 1, Qt::SolidLine));
             p.setBrush(Qt::NoBrush);
             p.drawRoundedRect(cellRect(m_ghost), 8, 8);
         }
-        for (const Item& it : std::as_const(m_items)) paintItem(p, it);
+        for (const Item& it : std::as_const(m_items)) {
+            p.setOpacity(matchesSearch(it) ? 1.0 : 0.3);
+            paintItem(p, it);
+        }
+        p.setOpacity(1.0);
         if (!m_band.isNull()) {
             QColor c = Theme::instance().accent();
             p.setPen(c);
@@ -318,9 +324,69 @@ protected:
     }
 
     // ── Keyboard ──
+    // Ctrl+F: icons that do not match fade back until the box is closed or anything else is clicked.
+    void openSearch() {
+        if (!m_searchBox) {
+            m_searchBox = new QWidget(this);
+            m_searchBox->setObjectName("desktopSearch");
+            m_searchBox->setAttribute(Qt::WA_StyledBackground);
+            m_searchBox->setStyleSheet("#desktopSearch { background: rgba(30,30,36,235); border-radius: 12px; }");
+            auto* row = new QHBoxLayout(m_searchBox);
+            row->setContentsMargins(8, 8, 8, 8);
+            m_query = new QLineEdit;
+            m_query->setPlaceholderText("Search desktop…");
+            auto* close = new QToolButton;
+            close->setText("✕");
+            close->setStyleSheet("QToolButton { border: none; padding: 4px 6px; background: transparent; }");
+            row->addWidget(m_query);
+            row->addWidget(close);
+            connect(close, &QToolButton::clicked, this, [this] { closeSearch(); });
+            connect(m_query, &QLineEdit::textChanged, this, qOverload<>(&QWidget::update));
+            m_query->installEventFilter(this);
+        }
+        m_query->clear();
+        m_searchBox->setGeometry((width() - 340) / 2, 24, 340, 50);
+        m_searchBox->show();
+        m_searchBox->raise();
+        m_query->setFocus();
+        qApp->installEventFilter(this);
+    }
+    void closeSearch() {
+        if (!m_searchBox || m_searchBox->isHidden()) return;
+        qApp->removeEventFilter(this);
+        m_searchBox->hide();
+        setFocus();
+        update();
+    }
+    bool matchesSearch(const Item& it) const {
+        if (!m_searchBox || m_searchBox->isHidden()) return true;
+        return it.label.contains(m_query->text().trimmed(), Qt::CaseInsensitive);
+    }
+    bool eventFilter(QObject* o, QEvent* e) override {
+        if (m_searchBox && !m_searchBox->isHidden()) {
+            if (e->type() == QEvent::MouseButtonPress) {
+                auto* w = qobject_cast<QWidget*>(o);
+                if (w && w != m_searchBox && !m_searchBox->isAncestorOf(w)) closeSearch();
+            } else if (o == m_query && e->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(e)->key() == Qt::Key_Escape) {
+                closeSearch();
+                return true;
+            } else if (o == m_query && e->type() == QEvent::FocusOut
+                       && static_cast<QFocusEvent*>(e)->reason() != Qt::PopupFocusReason) {
+                closeSearch();                           // another window was clicked
+            }
+        }
+        if (m_editor && o == m_editor && e->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(e)->key() == Qt::Key_Escape) {
+            finishRename(false);
+            setFocus();
+            return true;
+        }
+        return QWidget::eventFilter(o, e);
+    }
+
     void keyPressEvent(QKeyEvent* e) override {
         const bool ctrl = e->modifiers() & Qt::ControlModifier, shift = e->modifiers() & Qt::ShiftModifier;
-        if (e->matches(QKeySequence::Copy)) copy(false);
+        if (ctrl && e->key() == Qt::Key_F) openSearch();
+        else if (e->matches(QKeySequence::Copy)) copy(false);
         else if (e->matches(QKeySequence::Cut)) copy(true);
         else if (e->matches(QKeySequence::Paste)) paste();
         else if (e->matches(QKeySequence::SelectAll)) {
@@ -411,19 +477,7 @@ private:
         m_slide.start();
         placeWidgets();
         for (DeskWidget* w : std::as_const(m_widgets))
-            if (!w->isHidden()) fadeIn(w);
-    }
-    static void fadeIn(QWidget* w) {
-        auto* effect = new QGraphicsOpacityEffect(w);
-        effect->setOpacity(0);
-        w->setGraphicsEffect(effect);
-        auto* a = new QPropertyAnimation(effect, "opacity", effect);
-        a->setDuration(320);
-        a->setStartValue(0.0);
-        a->setEndValue(1.0);
-        a->setEasingCurve(QEasingCurve::InOutQuad);
-        QObject::connect(a, &QPropertyAnimation::finished, w, [w] { w->setGraphicsEffect(nullptr); });
-        a->start();
+            if (!w->isHidden()) w->appear();
     }
 
     // ── Contents ──
@@ -656,15 +710,36 @@ private:
         if (!confirm("Delete permanently", QString("Delete %1 item(s) permanently? This cannot be undone.").arg(paths.size()))) return;
         FileOps::removePermanently(this, paths, [this](const QStringList& errors) { report("Delete failed", errors); reload(); });
     }
+    static QStringList trashEntries(const char* sub) {
+        const QDir d(trashDir() + sub);
+        QStringList out;
+        for (const QString& n : d.entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot))
+            out << d.filePath(n);
+        return out;
+    }
+    // Info records go only when their file is gone, so nothing is ever left counted but invisible.
+    static void dropTrashInfo() {
+        for (const QString& info : trashEntries("/info")) {
+            const QFileInfo file(trashDir() + "/files/" + QFileInfo(info).completeBaseName());
+            if (!file.exists() && !file.isSymLink()) QFile::remove(info);
+        }
+    }
     void emptyTrash() {
         if (!confirm("Empty Trash", "Empty the trash? This cannot be undone.")) return;
-        QStringList contents;
-        for (const char* sub : {"/files", "/info", "/expunged"}) {
-            const QDir d(trashDir() + sub);
-            for (const QString& n : d.entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot))
-                contents << d.filePath(n);
-        }
-        FileOps::removePermanently(this, contents, [this](const QStringList& errors) { report("Empty Trash", errors); reload(); });
+        FileOps::removePermanently(this, trashEntries("/files") + trashEntries("/expunged"), [this](const QStringList& errors) {
+            dropTrashInfo();
+            reload();
+            const QStringList left = trashEntries("/files") + trashEntries("/expunged");
+            if (errors.isEmpty() || left.isEmpty()) { report("Empty Trash", errors); return; }
+            // Typically files created by root (a sudo command, a container).
+            if (!confirm("Empty Trash", QString("%1 item(s) belong to another user. Delete them as administrator?").arg(left.size())))
+                return;
+            runAsync(this, "pkexec", QStringList{"rm", "-rf", "--"} + left, [this](int code, const QString&, const QString& err) {
+                dropTrashInfo();
+                reload();
+                if (code != 0) report("Empty Trash", {err.isEmpty() ? QString("Not authorised") : err});
+            });
+        });
     }
     void copy(bool cut) {
         const QStringList paths = selectedPaths();
@@ -760,14 +835,6 @@ private:
         connect(m_editor, &QLineEdit::returnPressed, this, [this] { finishRename(true); setFocus(); });
         m_editor->installEventFilter(this);
         update();
-    }
-    bool eventFilter(QObject* o, QEvent* e) override {
-        if (o == m_editor && e->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(e)->key() == Qt::Key_Escape) {
-            finishRename(false);
-            setFocus();
-            return true;
-        }
-        return false;
     }
     void finishRename(bool apply) {
         if (!m_editor) return;
@@ -945,19 +1012,16 @@ private:
             QMenu* sort = m->addMenu("Sort Icons");
             for (const auto& [label, mode] : {std::pair{"By Name", "name"}, {"By Size", "size"}, {"By Date Modified", "date"}, {"Unsorted", "none"}}) {
                 QAction* a = sort->addAction(label);
-                a->setCheckable(true);
-                a->setChecked(m_store.data["sort"].toString("none") == mode);
+                if (m_store.data["sort"].toString("none") == mode) a->setText(QString(label) + "   ✓");
                 const QString value = mode;
                 connect(a, &QAction::triggered, this, [this, value] { setOption("sort", value); });
             }
             sort->addSeparator();
-            auto toggle = [this](QMenu* menu, const QString& label, const char* name, bool fallback) {
-                QAction* a = menu->addAction(label);
-                a->setCheckable(true);
-                a->setChecked(m_store.flag(name, fallback));
-                connect(a, &QAction::triggered, this, [this, name](bool on) { setOption(name, on); });
+            auto toggle = [this](QMenu* menu, const QString& turnOn, const QString& turnOff, const char* name, bool fallback) {
+                const bool on = m_store.flag(name, fallback);
+                connect(menu->addAction(on ? turnOff : turnOn), &QAction::triggered, this, [this, name, on] { setOption(name, !on); });
             };
-            toggle(sort, "Folders First", "foldersFirst", false);
+            toggle(sort, "Folders First", "Mix Folders and Files", "foldersFirst", false);
             auto* slider = new QSlider(Qt::Horizontal);
             slider->setRange(60, 180);
             slider->setValue(m_store.cellSize());
@@ -973,9 +1037,9 @@ private:
             m->addAction(holder);
             connect(slider, &QSlider::valueChanged, this, [this](int v) { setOption("cellSize", v); });
             m->addSeparator();
-            toggle(m, "Show Desktop Icons", "showIcons", true);
-            toggle(m, "Show Hidden Files", "showHidden", false);
-            toggle(m, "Show Widgets", "showWidgets", true);
+            toggle(m, "Show Desktop Icons", "Hide Desktop Icons", "showIcons", true);
+            toggle(m, "Show Hidden Files", "Hide Hidden Files", "showHidden", false);
+            toggle(m, "Show Widgets", "Hide Widgets", "showWidgets", true);
             m->addSeparator();
             add("Change Wallpaper…", [this] {
                 Dialogs::wallpaper(&m_store, [this] {
@@ -1011,6 +1075,8 @@ private:
     QList<DeskWidget*> m_widgets;
     QList<Backdrop*> m_backdrops;
     QLineEdit* m_editor = nullptr;
+    QWidget* m_searchBox = nullptr;
+    QLineEdit* m_query = nullptr;
     QFileSystemWatcher m_watcher;
     QTimer m_reload, m_typeReset;
     QVariantAnimation m_slide;

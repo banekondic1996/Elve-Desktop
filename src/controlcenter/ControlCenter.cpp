@@ -140,13 +140,7 @@ public:
         head->setContentsMargins(2, 0, 0, 2);
         auto* title = new QLabel("CONTROL CENTER");
         title->setStyleSheet("font-size: 12px; font-weight: 600; letter-spacing: 1px; color: rgba(150,150,150,220);");
-        auto* close = new QToolButton;
-        close->setFixedSize(20, 20);
-        close->setStyleSheet("QToolButton { border: none; border-radius: 10px; background: rgba(255,80,80,90); }"
-                             "QToolButton:hover { background: #ff5050; }");
-        connect(close, &QToolButton::clicked, this, [this] { requestClose(); });
         head->addWidget(title, 1);
-        head->addWidget(close);
         v->addLayout(head);
 
         auto* grid = new QGridLayout;

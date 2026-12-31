@@ -19,7 +19,7 @@ class Calendar : public Popup {
 public:
     Calendar() {
         auto* v = new QVBoxLayout(this);
-        v->setContentsMargins(20, 9, 20, 18);
+        v->setContentsMargins(20, 20, 20, 18);
         v->setSpacing(10);
         m_time = new QLabel;
         m_date = new QLabel;
@@ -81,6 +81,7 @@ public:
             auto* l = new QLabel;
             l->setAlignment(Qt::AlignCenter);
             l->setFixedSize(36, 30);
+            l->setAttribute(Qt::WA_Hover);
             grid->addWidget(l, 1 + i / 7, i % 7);
             m_days << l;
         }
@@ -130,7 +131,7 @@ public:
         v->addWidget(today, 0, Qt::AlignRight);
         connect(&m_clock, &QTimer::timeout, this, [this] { tick(); });
     }
-    QSize preferredSize() const override { return {340, 440}; }
+    QSize preferredSize() const override { return {340, 451}; }
     void aboutToShow() override {       // the clock only ticks while the panel is open
         reset();
         tick();
@@ -163,7 +164,9 @@ private:
             const bool valid = day >= 1 && day <= m_shown.daysInMonth();
             m_days[i]->setText(valid ? QString::number(day) : QString());
             const bool current = valid && QDate(m_shown.year(), m_shown.month(), day) == today;
-            m_days[i]->setStyleSheet(current ? "background: #b0b0b0; color: #101010; border-radius: 8px;"
+            m_days[i]->setStyleSheet(current ? "QLabel { background: #b0b0b0; color: #101010; border-radius: 8px; }"
+                                               "QLabel:hover { background: #d0d0d0; }"
+                                     : valid ? "QLabel:hover { background: rgba(128,128,128,90); border-radius: 8px; }"
                                              : QString());
         }
     }

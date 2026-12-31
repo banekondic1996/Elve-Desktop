@@ -5,5 +5,9 @@
       <default>["&lt;Super&gt;v"]</default>
       <summary>Open the clipboard history</summary>
     </key>
+    <key name="search" type="as">
+      <default>["&lt;Super&gt;f"]</default>
+      <summary>Open search</summary>
+    </key>
   </schema>
 </schemalist>

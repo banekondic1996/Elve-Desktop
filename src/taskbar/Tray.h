@@ -4,6 +4,9 @@
 #include <QStringList>
 #include <QWidget>
 
+// Opens a bar button's menu beside the bar rather than over it.
+void popupBesideBar(class QMenu* menu, QWidget* button);
+
 class BarButton;
 class QBoxLayout;
 
@@ -42,7 +45,7 @@ private:
     void add(const QString& id);
     void remove(const QString& id);
     void refresh(const QString& id);
-    void showMenu(const QString& id, const QPoint& pos);
+    void showMenu(const QString& id, const QPoint& pos, class QMenu* over = nullptr);
     void arrange();
     void showOverflow();
 

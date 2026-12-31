@@ -64,10 +64,27 @@ ClipboardPanel::ClipboardPanel() {
 
 void ClipboardPanel::add(const Clip& c) {
     for (int i = 0; i < m_clips.size(); ++i)
-        if (m_clips[i].text == c.text && m_clips[i].image == c.image) { m_clips.removeAt(i); break; }
+        if (m_clips[i].text == c.text && m_clips[i].png == c.png) { m_clips.removeAt(i); break; }
     m_clips.prepend(c);
     while (m_clips.size() > 30) m_clips.removeLast();
+    qsizetype bytes = 0;                                   // and at most 24 MB of pictures
+    for (int i = 0; i < m_clips.size(); ++i) {
+        bytes += m_clips[i].png.size();
+        if (i > 0 && bytes > 24 * 1024 * 1024) { m_clips.resize(i); break; }
+    }
     if (isVisible()) fill();
+}
+
+void ClipboardPanel::addImage(const QByteArray& data, bool isPng, QImage picture) {
+    if (picture.isNull()) picture = QImage::fromData(data);
+    if (picture.isNull()) return;
+    QByteArray png = isPng ? data : QByteArray();
+    if (png.isEmpty()) {
+        QBuffer b(&png);
+        b.open(QIODevice::WriteOnly);
+        picture.save(&b, "PNG");
+    }
+    add({{}, png, picture.scaled(320, 90, Qt::KeepAspectRatio, Qt::SmoothTransformation)});
 }
 
 void ClipboardPanel::capture() {
@@ -78,11 +95,8 @@ void ClipboardPanel::capture() {
             const QByteArray data = p->readAllStandardOutput();
             p->deleteLater();
             if (data.isEmpty() || data.size() > 16 * 1024 * 1024) return;
-            if (image) {
-                const QImage picture = QImage::fromData(data);
-                if (!picture.isNull()) add({{}, picture, QDateTime::currentDateTime()});
-            }
-            else add({QString::fromUtf8(data), {}, QDateTime::currentDateTime()});
+            if (image) addImage(data, p->arguments().value(1) == "image/png");
+            else add({QString::fromUtf8(data), {}, {}});
         });
         auto* types = new QProcess(this);
         connect(types, &QProcess::finished, this, [types, p] {
@@ -100,8 +114,8 @@ void ClipboardPanel::capture() {
     }
     const QMimeData* m = QApplication::clipboard()->mimeData();
     if (!m) return;
-    if (m->hasImage()) add({{}, QApplication::clipboard()->image(), QDateTime::currentDateTime()});
-    else if (m->hasText() && !m->text().isEmpty()) add({m->text(), {}, QDateTime::currentDateTime()});
+    if (m->hasImage()) addImage({}, false, QApplication::clipboard()->image());
+    else if (m->hasText() && !m->text().isEmpty()) add({m->text(), {}, {}});
 }
 
 void ClipboardPanel::aboutToShow() {
@@ -120,8 +134,8 @@ void ClipboardPanel::fill() {
         auto* body = new QLabel;
         body->setTextFormat(Qt::PlainText);
         body->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        if (!c.image.isNull()) {
-            QPixmap pm = QPixmap::fromImage(c.image.scaled(320, 90, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        if (!c.png.isEmpty()) {
+            QPixmap pm = QPixmap::fromImage(c.thumb);
             body->setPixmap(pm);
             body->setFixedHeight(pm.height());
         } else {
@@ -143,7 +157,7 @@ void ClipboardPanel::fill() {
         });
         h->addWidget(body, 1);
         h->addWidget(remove);
-        item->setSizeHint({100, qMax(44, c.image.isNull() ? row->sizeHint().height() : body->height() + 16)});
+        item->setSizeHint({100, qMax(44, c.png.isEmpty() ? row->sizeHint().height() : body->height() + 16)});
         m_list->setItemWidget(item, row);
     }
     if (m_clips.isEmpty()) (new QListWidgetItem("Nothing copied yet", m_list))->setFlags(Qt::NoItemFlags);
@@ -165,18 +179,11 @@ void ClipboardPanel::paste(int index) {
     if (Surface::mode() == Surface::Mode::LayerShell && have("wl-copy")) {
         auto* p = new QProcess(this);
         connect(p, &QProcess::finished, p, &QObject::deleteLater);
-        QByteArray data = c.text.toUtf8();
-        if (!c.image.isNull()) {
-            data.clear();
-            QBuffer b(&data);
-            b.open(QIODevice::WriteOnly);
-            c.image.save(&b, "PNG");
-        }
-        p->start("wl-copy", c.image.isNull() ? QStringList{} : QStringList{"--type", "image/png"});
-        p->write(data);
+        p->start("wl-copy", c.png.isEmpty() ? QStringList{} : QStringList{"--type", "image/png"});
+        p->write(c.png.isEmpty() ? c.text.toUtf8() : c.png);
         p->closeWriteChannel();
-    } else if (!c.image.isNull()) {
-        QApplication::clipboard()->setImage(c.image);
+    } else if (!c.png.isEmpty()) {
+        QApplication::clipboard()->setImage(QImage::fromData(c.png, "PNG"));
     } else {
         QApplication::clipboard()->setText(c.text);
     }

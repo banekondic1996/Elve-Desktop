@@ -1,3 +1,4 @@
+#include <QScrollBar>
 #include "Modules.h"
 #include "core/Apps.h"
 #include "core/Config.h"
@@ -95,6 +96,46 @@ public:
     QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override { return {0, 36}; }
 };
 
+// App tile: rounded highlight inset from the cell, icon above up to two lines of name.
+class TileDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    // Every tile fills its grid cell. The default hint follows the label, which left short
+    // names in a tile too small to draw them in.
+    QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override {
+        return static_cast<const QListView*>(parent())->gridSize();
+    }
+    void paint(QPainter* p, const QStyleOptionViewItem& o, const QModelIndex& i) const override {
+        const Theme& t = Theme::instance();
+        p->save();
+        p->setRenderHint(QPainter::Antialiasing);
+        QRect tile = o.rect.adjusted(3, 2, -3, -2);
+        if (tile.width() > 100) tile.adjust((tile.width() - 100) / 2, 0, -(tile.width() - 99) / 2, 0);
+        if (o.state & (QStyle::State_Selected | QStyle::State_MouseOver)) {
+            p->setPen(Qt::NoPen);
+            p->setBrush(t.dark() ? QColor(255, 255, 255, 34) : QColor(0, 0, 0, 24));
+            p->drawRoundedRect(tile, 12, 12);
+        }
+        const QSize size = o.decorationSize;
+        const QRect icon(tile.center().x() - size.width() / 2 + 1, tile.top() + 8, size.width(), size.height());
+        qvariant_cast<QIcon>(i.data(Qt::DecorationRole)).paint(p, icon);
+        p->setFont(o.font);
+        p->setPen(t.textColor());
+        const QRect text(tile.left() + 4, icon.bottom() + 5, tile.width() - 8, tile.bottom() - icon.bottom() - 6);
+        const QFontMetrics fm(o.font);
+        QString first = i.data().toString(), second;
+        if (fm.horizontalAdvance(first) > text.width()) {       // break at the last space that fits
+            int cut = first.lastIndexOf(' ');
+            while (cut > 0 && fm.horizontalAdvance(first.left(cut)) > text.width()) cut = first.lastIndexOf(' ', cut - 1);
+            if (cut > 0) { second = first.mid(cut + 1); first = first.left(cut); }
+        }
+        QString shown = fm.elidedText(first, Qt::ElideRight, text.width());
+        if (!second.isEmpty()) shown += '\n' + fm.elidedText(second, Qt::ElideRight, text.width());
+        p->drawText(text, Qt::AlignHCenter | Qt::AlignTop, shown);
+        p->restore();
+    }
+};
+
 class AppMenu : public Popup {
 public:
     AppMenu() {
@@ -135,6 +176,8 @@ public:
 
         m_grid = new QListWidget;
         m_grid->setViewMode(QListView::IconMode);
+        m_grid->setItemDelegate(new TileDelegate(m_grid));
+        m_grid->setMouseTracking(true);
         m_grid->setMovement(QListView::Static);
         m_grid->setResizeMode(QListView::Adjust);
         m_grid->setIconSize({40, 40});
@@ -144,6 +187,14 @@ public:
         m_grid->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
         m_grid->setContextMenuPolicy(Qt::CustomContextMenu);
         row->addWidget(m_grid, 1);
+        row->setContentsMargins(9, 16, 3, 12);              // the scrollbar reaches the edge
+        m_grid->verticalScrollBar()->setStyleSheet(
+            "QScrollBar:vertical { width: 14px; background: transparent; margin: 0; }"
+            "QScrollBar::handle:vertical { background: rgba(128,128,128,110); border-radius: 5px; margin: 0 2px; min-height: 40px; }"
+            "QScrollBar::handle:vertical:hover { background: rgba(150,150,150,180); }"
+            "QScrollBar::add-line, QScrollBar::sub-line { height: 0; }"
+            "QScrollBar::add-page, QScrollBar::sub-page { background: none; }");
+        m_grid->viewport()->installEventFilter(this);
 
         m_grip = new Grip(this);
         m_grip->dragged = [this](QPoint d) {
@@ -205,6 +256,11 @@ protected:
         if (m_editor) m_editor->setGeometry(rect());
     }
     bool eventFilter(QObject* o, QEvent* e) override {
+        if (m_grid && o == m_grid->viewport() && e->type() == QEvent::Resize) {
+            // Share the width among whole columns, so no empty strip is left on the right.
+            const int width = m_grid->viewport()->width() - 1, columns = qMax(1, width / 104);
+            m_grid->setGridSize({width / columns, 92});
+        }
         if (o == m_search && e->type() == QEvent::KeyPress) {
             const int key = static_cast<QKeyEvent*>(e)->key();
             if ((key == Qt::Key_Return || key == Qt::Key_Enter) && m_grid->count()) {

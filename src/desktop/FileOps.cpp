@@ -167,6 +167,13 @@ void transfer(QObject* ctx, const QStringList& sources, const QString& destDir, 
     runJob(ctx, title, state, work, [state, done] { done(state->created, state->errors); });
 }
 
+static void unlock(const fs::path& dir) {
+    std::error_code ec;
+    if (!fs::is_directory(fs::symlink_status(dir, ec))) return;          // never through a symlink
+    fs::permissions(dir, fs::perms::owner_all, fs::perm_options::add, ec);
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) unlock(it->path());
+}
+
 void removePermanently(QObject* ctx, const QStringList& paths, std::function<void(const QStringList&)> done) {
     auto state = std::make_shared<State>();
     auto work = [state, paths] {
@@ -174,6 +181,11 @@ void removePermanently(QObject* ctx, const QStringList& paths, std::function<voi
             if (state->cancel) break;
             std::error_code ec;
             fs::remove_all(native(p), ec);                  // does not follow symlinks
+            if (ec == std::errc::permission_denied) {       // read-only folders of our own: unlock and retry
+                unlock(native(p));
+                ec.clear();
+                fs::remove_all(native(p), ec);
+            }
             if (ec) state->errors << QFileInfo(p).fileName() + ": " + QString::fromStdString(ec.message());
         }
     };

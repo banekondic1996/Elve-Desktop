@@ -1,4 +1,5 @@
 #pragma once
+#include <QJsonArray>
 #include "core/WindowManager.h"
 
 class WlrBackend : public WindowManager {
@@ -52,8 +53,12 @@ public slots:
 private:
     void runScript(const QString& code, const QString& name);
     void action(const QString& id, const QString& code);
-    void takeClipboardKey();
+    void quitPlasma();
+    void borrowKeys();
+    void borrowKey(int key, const QString& id);
+    void returnKeys();
     int m_seq = 0;
     bool m_stoppedPlasma = false;
-    QStringList m_borrowed;      // the action Meta+V was taken from
+    class QDBusServiceWatcher* m_plasmaWatch = nullptr;
+    QJsonArray m_borrowed;       // who had each key we took, saved in case we crash
 };

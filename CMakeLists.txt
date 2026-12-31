@@ -35,6 +35,14 @@ include(GNUInstallDirs)
 install(TARGETS elve-shell DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(PROGRAMS scripts/elve-session DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY gnome-extension/elve-shell@elve DESTINATION ${CMAKE_INSTALL_DATADIR}/gnome-shell/extensions)
+# GNOME only reads a compiled schema; without it the extension cannot register its shortcuts.
+find_program(GLIB_COMPILE_SCHEMAS glib-compile-schemas REQUIRED)
+add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/gschemas.compiled
+  COMMAND ${GLIB_COMPILE_SCHEMAS} --targetdir=${CMAKE_BINARY_DIR} ${CMAKE_SOURCE_DIR}/gnome-extension/elve-shell@elve/schemas
+  DEPENDS gnome-extension/elve-shell@elve/schemas/org.gnome.shell.extensions.elve-shell.gschema.xml VERBATIM)
+add_custom_target(gnome-schemas ALL DEPENDS ${CMAKE_BINARY_DIR}/gschemas.compiled)
+install(FILES ${CMAKE_BINARY_DIR}/gschemas.compiled
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/gnome-shell/extensions/elve-shell@elve/schemas)
 configure_file(scripts/org.elve.Shell.desktop.in ${CMAKE_BINARY_DIR}/org.elve.Shell.desktop @ONLY)
 install(FILES ${CMAKE_BINARY_DIR}/org.elve.Shell.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES scripts/elve-shell.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/wayland-sessions)

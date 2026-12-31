@@ -21,6 +21,7 @@
 #include <QRegularExpression>
 #include <QPointer>
 #include <QProcess>
+#include <QPainter>
 #include <QPushButton>
 #include <QSlider>
 #include <QTabWidget>
@@ -103,6 +104,19 @@ void wallpaper(Store* store, std::function<void()> changed) {
     auto* dim = slider("Dim wallpaper (%)", "wallpaperDim", 90);
     auto* blur = slider("Blur wallpaper (px)", "wallpaperBlur", 24);
     auto* accent = new QPushButton("Accent colour…");
+    auto swatch = [accent] {                     // the colour in use, on the button itself
+        QPixmap pm(32, 32);
+        pm.fill(Qt::transparent);
+        QPainter paint(&pm);
+        paint.setRenderHint(QPainter::Antialiasing);
+        paint.setPen(QPen(QColor(128, 128, 128, 160), 2));
+        paint.setBrush(Theme::instance().accent());
+        paint.drawEllipse(QRectF(2, 2, 28, 28));
+        paint.end();
+        accent->setIcon(QIcon(pm));
+    };
+    swatch();
+    QObject::connect(&Theme::instance(), &Theme::changed, accent, swatch);
     QObject::connect(accent, &QPushButton::clicked, d, [d] {
         const QColor c = QColorDialog::getColor(Theme::instance().accent(), d, "Accent colour");
         if (c.isValid()) Theme::instance().setAccent(c);

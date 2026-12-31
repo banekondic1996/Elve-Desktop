@@ -1,3 +1,6 @@
+#include <QApplication>
+#include <QWindow>
+#include <QPointer>
 #include "core/Shell.h"
 #include "core/Popup.h"
 #include "Tray.h"
@@ -37,6 +40,29 @@ template <class F> static void call(QObject* ctx, const QDBusMessage& m, F done)
         c->deleteLater();
         if (!c->isError()) done(c->reply());
     });
+}
+
+void popupBesideBar(QMenu* menu, QWidget* button) {
+    // A layer surface does not know where it is on screen, so say it in xdg_positioner terms:
+    // Qt's Wayland plugin reads these window properties.
+    const QString pos = qApp->property("elveBar").toString();
+    const Qt::Edge edge = pos == "top" ? Qt::BottomEdge : pos == "left" ? Qt::RightEdge
+                        : pos == "right" ? Qt::LeftEdge : Qt::TopEdge;
+    QWidget* bar = button->window();
+    const QPoint at = button->mapTo(bar, QPoint());
+    const QRect anchor = pos == "left" || pos == "right" ? QRect(0, at.y(), bar->width(), button->height())
+                                                         : QRect(at.x(), 0, button->width(), bar->height());
+    // The menu must have no parent widget here. Creating the window of a child of the Tray also turns
+    // the Tray and its parents into native subsurfaces, which wrecks the bar at fractional scaling.
+    Q_ASSERT(!menu->parentWidget());
+    menu->winId();
+    QWindow* w = menu->windowHandle();
+    w->setTransientParent(bar->windowHandle());
+    w->setProperty("_q_waylandPopupAnchorRect", anchor);
+    w->setProperty("_q_waylandPopupAnchor", QVariant::fromValue(Qt::Edges(edge)));
+    w->setProperty("_q_waylandPopupGravity", QVariant::fromValue(Qt::Edges(edge)));
+    w->setProperty("_q_waylandPopupConstraintAdjustment", 3u);       // slide along both axes
+    menu->popup(button->mapToGlobal(QPoint()));
 }
 
 Tray::Tray(QWidget* parent) : QWidget(parent) {
@@ -92,6 +118,7 @@ void Tray::add(const QString& raw) {
     item.service = id.section('/', 0, 0);
     item.path = id.mid(item.service.size());
     item.button = new BarButton(this);
+    item.button->flat = true;                 // no circle, only a hover highlight
     item.button->setIcon(AppDb::icon(QString()));
     m_items.insert(id, item);
     m_layout->addWidget(item.button);
@@ -188,12 +215,13 @@ void Tray::refresh(const QString& id) {
 // The hidden icons as a small grid; the name shows as a tooltip.
 void Tray::showOverflow() {
     Shell::instance().panels->closeAll();
-    auto* menu = new QMenu(this);
+    auto* menu = new QMenu;                // no parent: see popupBesideBar
     menu->setAttribute(Qt::WA_DeleteOnClose);
     auto* holder = new QWidget;
     auto* grid = new QGridLayout(holder);
-    grid->setContentsMargins(14, 10, 14, 10);
-    grid->setSpacing(10);
+    const int pad = qMax(8, m_iconSize / 2);
+    grid->setContentsMargins(pad, pad - 4, pad, pad - 4);
+    grid->setSpacing(qMax(6, m_iconSize / 3));
     int n = 0;
     for (auto it = m_items.cbegin(); it != m_items.cend(); ++it) {
         if (!m_hidden.contains(it->button->key)) continue;
@@ -202,15 +230,14 @@ void Tray::showOverflow() {
         b->flat = true;
         b->setIcon(it->button->icon());
         b->setToolTip(it->button->toolTip());
-        b->setFixedSize(34, 34);
-        b->setIconSize({22, 22});
+        b->setFixedSize(m_iconSize + 12, m_iconSize + 12);
+        b->setIconSize({m_iconSize, m_iconSize});
         connect(b, &BarButton::clicked, this, [this, menu, id] {
             menu->close();
             if (m_items.contains(id)) m_items[id].button->click();
         });
         connect(b, &BarButton::rightClicked, this, [this, menu, id](const QPoint& p) {
-            menu->close();                       // one popup at a time on Wayland
-            QTimer::singleShot(0, this, [this, id, p] { showMenu(id, p); });
+            showMenu(id, p, menu);               // opens on top; the overflow stays
         });
         grid->addWidget(b, n / 4, n % 4);
         ++n;
@@ -218,8 +245,7 @@ void Tray::showOverflow() {
     auto* action = new QWidgetAction(menu);
     action->setDefaultWidget(holder);
     menu->addAction(action);
-    const QSize size = menu->sizeHint();
-    menu->popup(m_chevron->mapToGlobal(QPoint(0, -size.height() - 4)));
+    popupBesideBar(menu, m_chevron);
 }
 
 void Tray::arrange() {
@@ -285,14 +311,14 @@ static void fillMenu(QMenu* menu, const QDBusArgument& node, const QString& serv
                 QString kl = kp.value("label").toString();
                 QAction* act = sub->addAction(kl.remove('_'));
                 act->setEnabled(kp.value("enabled", true).toBool());
-                if (kp.contains("toggle-type")) { act->setCheckable(true); act->setChecked(kp.value("toggle-state").toInt() == 1); }
+                if (kp.contains("toggle-type")) { sub->setProperty("checks", true); act->setCheckable(true); act->setChecked(kp.value("toggle-state").toInt() == 1); }
                 act->setData(kid);
             }
             continue;
         }
         QAction* act = menu->addAction(label);
         act->setEnabled(cp.value("enabled", true).toBool());
-        if (cp.contains("toggle-type")) { act->setCheckable(true); act->setChecked(cp.value("toggle-state").toInt() == 1); }
+        if (cp.contains("toggle-type")) { menu->setProperty("checks", true); act->setCheckable(true); act->setChecked(cp.value("toggle-state").toInt() == 1); }
         if (const QByteArray png = cp.value("icon-data").toByteArray(); !png.isEmpty()) {
             QPixmap pm;
             if (pm.loadFromData(png)) act->setIcon(pm);
@@ -304,7 +330,18 @@ static void fillMenu(QMenu* menu, const QDBusArgument& node, const QString& serv
     Q_UNUSED(service) Q_UNUSED(path)
 }
 
-void Tray::showMenu(const QString& id, const QPoint& pos) {
+// A menu opened from the overflow is its child popup, so both stay up.
+static void popupOver(QMenu* menu, QMenu* over, const QPoint& pos) {
+    if (over) {
+        menu->winId();                                   // safe: none of these have a parent widget
+        menu->windowHandle()->setTransientParent(over->windowHandle());
+        QObject::connect(over, &QMenu::aboutToHide, menu, &QMenu::close);
+        QObject::connect(menu, &QMenu::triggered, over, &QMenu::close);
+    }
+    menu->popup(over ? over->mapToGlobal(QPoint(over->width() + 4, 0)) : pos);    // beside it, not over it
+}
+
+void Tray::showMenu(const QString& id, const QPoint& pos, QMenu* over) {
     if (!m_items.contains(id)) return;
     const Item item = m_items[id];
     auto hideEntry = [this, id](QMenu* menu) {
@@ -320,7 +357,7 @@ void Tray::showMenu(const QString& id, const QPoint& pos) {
         });
     };
     if (item.menu.isEmpty() || item.menu == "/") {
-        auto* menu = new QMenu(this);
+        auto* menu = new QMenu;
         menu->setAttribute(Qt::WA_DeleteOnClose);
         menu->addAction("Open menu", this, [item, pos] {
             QDBusMessage m = QDBusMessage::createMethodCall(item.service, item.path, kItem, "ContextMenu");
@@ -328,7 +365,7 @@ void Tray::showMenu(const QString& id, const QPoint& pos) {
             bus().asyncCall(m);
         });
         hideEntry(menu);
-        menu->popup(pos);
+        popupOver(menu, over, pos);
         return;
     }
     QDBusMessage about = QDBusMessage::createMethodCall(item.service, item.menu, kMenu, "AboutToShow");
@@ -336,8 +373,8 @@ void Tray::showMenu(const QString& id, const QPoint& pos) {
     bus().asyncCall(about);
     QDBusMessage m = QDBusMessage::createMethodCall(item.service, item.menu, kMenu, "GetLayout");
     m << 0 << -1 << QStringList();
-    call(this, m, [this, item, pos, hideEntry](const QDBusMessage& r) {
-        auto* menu = new QMenu(this);
+    call(this, m, [this, item, pos, hideEntry, guard = QPointer<QMenu>(over)](const QDBusMessage& r) {
+        auto* menu = new QMenu;
         menu->setAttribute(Qt::WA_DeleteOnClose);
         fillMenu(menu, r.arguments().value(1).value<QDBusArgument>(), item.service, item.menu);
         connect(menu, &QMenu::triggered, this, [item](QAction* a) {
@@ -347,6 +384,6 @@ void Tray::showMenu(const QString& id, const QPoint& pos) {
             bus().asyncCall(ev);
         });
         hideEntry(menu);
-        menu->popup(pos);
+        popupOver(menu, guard, pos);
     });
 }
