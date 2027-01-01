@@ -189,6 +189,7 @@ void GnomeBackend::refresh() {
             i.minimized = o["minimized"].toBool();
             i.maximized = o["maximized"].toBool();
             i.fullscreen = o["fullscreen"].toBool();
+            i.elsewhere = o["elsewhere"].toBool();
             m_windows << i;
         }
         emit changed();
@@ -207,21 +208,22 @@ static const char* kKWinScript = R"JS(
 var S='org.elve.KWin', P='/KWin';
 function data(w){return JSON.stringify({id:String(w.internalId),title:w.caption,
   appId:w.desktopFileName||w.resourceClass||w.resourceName,pid:w.pid,focused:w.active,
-  minimized:w.minimized,fullscreen:w.fullScreen});}
+  minimized:w.minimized,fullscreen:w.fullScreen,
+  desktop:w.desktops.length?String(w.desktops[0].id):'',
+  elsewhere:w.desktops.length>0&&!w.desktops.some(function(d){return d.id===workspace.currentDesktop.id;})});}
 function ok(w){return w&&w.managed&&(w.normalWindow||w.dialog)&&!w.skipTaskbar&&w.pid!==SELF;}
 function update(w){if(ok(w))callDBus(S,P,S,'Update',data(w));}
 function hook(w){
   if(w.pid===SELF)return;
   ['captionChanged','minimizedChanged','fullScreenChanged','activeChanged','skipTaskbarChanged',
-   'desktopFileNameChanged','windowClassChanged'].forEach(function(s){if(w[s])w[s].connect(function(){update(w);});});
+   'desktopFileNameChanged','windowClassChanged','desktopsChanged'].forEach(function(s){if(w[s])w[s].connect(function(){update(w);});});
   update(w);
 }
 callDBus(S,P,S,'Reset');
 workspace.windowList().forEach(hook);
 workspace.windowAdded.connect(hook);
 workspace.windowRemoved.connect(function(w){callDBus(S,P,S,'Remove',String(w.internalId));});
-[['launcher',''],['search',''],['clipboard','Meta+V'],['window-next','Alt+Tab'],['window-prev','Alt+Shift+Tab']].forEach(function(k){
-  registerShortcut('Elve '+k[0],'Elve shell: '+k[0],k[1],function(){callDBus(S,P,S,'Hotkey',k[0]);});});
+workspace.currentDesktopChanged.connect(function(){workspace.windowList().forEach(update);});
 )JS";
 
 static QDBusPendingCall scripting(const QString& method, const QVariantList& args = {}) {
@@ -252,41 +254,140 @@ static void setKeys(const QStringList& action, const QList<int>& keys) {
     accel("setForeignShortcut", {action, QVariant::fromValue(keys)});
 }
 
-static QStringList ourAction(const QString& id) { return {"kwin", "Elve " + id, "KWin", "Elve shell: " + id}; }
+// ── Global shortcuts ──
+// Registered with kglobalaccel as the shell's own component, which then tells us of each press.
+struct ShellKey {
+    const char* id;
+    const char* label;
+    QKeyCombination key;
+};
+static const QVector<ShellKey>& shellKeys() {
+    static const QVector<ShellKey> keys = {
+        {"launcher", "App menu", QKeyCombination(Qt::Key_Meta)},
+        {"clipboard", "Clipboard", QKeyCombination(Qt::MetaModifier, Qt::Key_V)},
+        {"search", "Search", QKeyCombination(Qt::MetaModifier, Qt::Key_F)},
+        {"window-next", "Next window", QKeyCombination(Qt::AltModifier, Qt::Key_Tab)},
+        {"window-prev", "Previous window", QKeyCombination(Qt::AltModifier | Qt::ShiftModifier, Qt::Key_Backtab)},
+        {"desktop-next", "Next desktop", QKeyCombination(Qt::MetaModifier, Qt::Key_Tab)},
+        {"desktop-prev", "Previous desktop", QKeyCombination(Qt::MetaModifier | Qt::ShiftModifier, Qt::Key_Backtab)},
+    };
+    return keys;
+}
 
-// Meta and Meta+V normally belong to Plasma's launcher and clipboard. Borrow them while we run;
-// kglobalaccel remembers this on disk, so the previous owners are written down too.
+static QStringList ourAction(const QString& id) { return {"elve-shell", id, "Elve Shell", id}; }
+
+// Ours now, or registered through a KWin script by an earlier version.
+static bool isOurs(const QStringList& action) {
+    return action.value(0) == "elve-shell" || (action.value(0) == "kwin" && action.value(1).startsWith("Elve "));
+}
+
+// These keys normally belong to Plasma's launcher, clipboard and switchers. Borrow them while we
+// run; kglobalaccel remembers this on disk, so the previous owners are written down too.
 void KWinBackend::borrowKey(int key, const QString& id) {
     const QStringList owner = accel("action", {key}).arguments().value(0).toStringList();
-    if (owner.size() == 4 && !owner[1].isEmpty() && owner[1] != ourAction(id)[1]) {
+    if (owner.size() == 4 && !owner[1].isEmpty() && owner.mid(0, 2) != ourAction(id).mid(0, 2)) {
         const QDBusMessage reply = accel("shortcut", {owner});
         const QList<int> keys = qdbus_cast<QList<int>>(reply.arguments().value(0));
         QJsonArray list, rest;
         QList<int> others;
-        for (int k : keys) { list.append(k); if (k != key) others.append(k); }
-        for (const QJsonValue& v : std::as_const(m_borrowed))
-            if (v["key"].toInt() != key) rest.append(v);
-        rest.append(QJsonObject{{"key", key}, {"owner", QJsonArray::fromStringList(owner)}, {"keys", list}});
-        m_borrowed = rest;
-        Config::write("borrowed_keys.json", m_borrowed);
+        // Shift+Tab and Backtab are the same key press: take both, or the owner keeps it.
+        auto same = [](int k) { return (k & ~int(Qt::KeyboardModifierMask)) == Qt::Key_Backtab ? k - Qt::Key_Backtab + Qt::Key_Tab : k; };
+        for (int k : keys) { list.append(k); if (same(k) != same(key)) others.append(k); }
+        if (!isOurs(owner)) {
+            for (const QJsonValue& v : std::as_const(m_borrowed))
+                if (v["key"].toInt() != key) rest.append(v);
+            rest.append(QJsonObject{{"key", key}, {"owner", QJsonArray::fromStringList(owner)}, {"keys", list}});
+            m_borrowed = rest;
+            Config::write("borrowed_keys.json", m_borrowed);
+        }
         setKeys(owner, others);
     }
-    setKeys(ourAction(id), {key});
+    // 2: the action is in use now; 4: these keys, whatever was saved for it before.
+    accel("setShortcut", {ourAction(id), QVariant::fromValue(QList<int>{key}), uint(6)});
 }
 
-void KWinBackend::borrowKeys() {
+void KWinBackend::borrowKeys(int attempt) {
     m_borrowed = Config::readArray("borrowed_keys.json");
-    borrowKey(int(Qt::Key_Meta), "launcher");
-    borrowKey(QKeyCombination(Qt::MetaModifier, Qt::Key_V).toCombined(), "clipboard");
-    borrowKey(QKeyCombination(Qt::MetaModifier, Qt::Key_F).toCombined(), "search");
+    for (const char* old : {"launcher", "search", "clipboard", "window-next", "window-prev"}) {
+        const QString name = QString("Elve ") + old;
+        setKeys({"kwin", name, "KWin", name}, {});
+        accel("unregister", {QString("kwin"), name});
+    }
+    for (const ShellKey& k : shellKeys()) {
+        accel("doRegister", {ourAction(k.id)});
+        borrowKey(k.key.toCombined(), k.id);
+    }
+
+    // Alt+Tab must never end up doing nothing: check that it is ours, try again, else give it back.
+    const int altTab = QKeyCombination(Qt::AltModifier, Qt::Key_Tab).toCombined();
+    const QStringList holder = accel("action", {altTab}).arguments().value(0).toStringList();
+    if (holder.value(0) == "elve-shell") return;
+    qWarning("Alt+Tab is held by \"%s\", not by Elve (try %d)", qPrintable(holder.value(1)), attempt);
+    if (attempt < 3) { QTimer::singleShot(4000, this, [this, attempt] { borrowKeys(attempt + 1); }); return; }
+    for (const QJsonValue& v : std::as_const(m_borrowed)) {
+        if (v["key"].toInt() != altTab) continue;
+        QStringList owner;
+        for (const QJsonValue& part : v["owner"].toArray()) owner << part.toString();
+        QList<int> keys;
+        for (const QJsonValue& k : v["keys"].toArray()) keys << k.toInt();
+        setKeys(ourAction("window-next"), {});
+        setKeys(owner, keys);
+    }
+}
+
+void KWinBackend::shortcutPressed(const QString& component, const QString& action, qlonglong) {
+    if (component == "elve-shell") emit shortcut(action);
+}
+
+// ── Virtual desktops ──
+static QDBusMessage desktopCall(const QString& iface, const QString& method, const QVariantList& args) {
+    QDBusMessage m = QDBusMessage::createMethodCall("org.kde.KWin", "/VirtualDesktopManager", iface, method);
+    m.setArguments(args);
+    return QDBusConnection::sessionBus().call(m, QDBus::Block, 1000);
+}
+static QVariant desktopProperty(const QString& name) {
+    const QDBusMessage r = desktopCall("org.freedesktop.DBus.Properties", "Get",
+                                       {QString("org.kde.KWin.VirtualDesktopManager"), name});
+    return r.arguments().value(0).value<QDBusVariant>().variant();
+}
+
+QVector<VirtualDesktop> KWinBackend::desktops() {
+    QVector<VirtualDesktop> out;
+    const QString current = desktopProperty("current").toString();
+    const QVariant list = desktopProperty("desktops");
+    if (!list.canConvert<QDBusArgument>()) return out;
+    const QDBusArgument a = list.value<QDBusArgument>();
+    a.beginArray();
+    while (!a.atEnd()) {
+        uint position;
+        VirtualDesktop d;
+        a.beginStructure();
+        a >> position >> d.id >> d.name;
+        a.endStructure();
+        d.current = d.id == current;
+        out << d;
+    }
+    a.endArray();
+    return out;
+}
+
+void KWinBackend::switchDesktop(const QString& id) {
+    desktopCall("org.freedesktop.DBus.Properties", "Set",
+                {QString("org.kde.KWin.VirtualDesktopManager"), QString("current"), QVariant::fromValue(QDBusVariant(id))});
+}
+void KWinBackend::addDesktop() {
+    const uint n = uint(desktops().size());
+    desktopCall("org.kde.KWin.VirtualDesktopManager", "createDesktop", {n, QString("Desktop %1").arg(n + 1)});
+}
+void KWinBackend::removeDesktop(const QString& id) {
+    desktopCall("org.kde.KWin.VirtualDesktopManager", "removeDesktop", {id});
 }
 
 void KWinBackend::returnKeys() {
-    if (m_borrowed.isEmpty()) return;
-    setKeys(ourAction("launcher"), {});
-    setKeys(ourAction("clipboard"), {});
-    setKeys(ourAction("search"), {});
-    for (const QJsonValue& v : std::as_const(m_borrowed)) {
+    m_borrowed = Config::readArray("borrowed_keys.json");
+    for (const ShellKey& k : shellKeys()) setKeys(ourAction(k.id), {});
+    for (int i = m_borrowed.size() - 1; i >= 0; --i) {     // newest first: an owner may appear twice
+        const QJsonValue v = m_borrowed.at(i);
         QStringList owner;
         for (const QJsonValue& part : v["owner"].toArray()) owner << part.toString();
         QList<int> keys;
@@ -328,9 +429,13 @@ void KWinBackend::start() {
     QDBusConnection bus = QDBusConnection::sessionBus();
     bus.registerObject("/KWin", this, QDBusConnection::ExportScriptableSlots);
     bus.registerService("org.elve.KWin");
+    bus.connect("org.kde.kglobalaccel", "/component/elve_shell", "org.kde.kglobalaccel.Component", "globalShortcutPressed",
+                this, SLOT(shortcutPressed(QString,QString,qlonglong)));
     runScript(QString(kKWinScript).replace("SELF", QString::number(QCoreApplication::applicationPid())), "elveShell");
     // After the script has registered its action, and after plasmashell let go of its keys.
-    QTimer::singleShot(2500, this, [this] { borrowKeys(); });
+    QTimer::singleShot(2500, this, [this] { borrowKeys(1); });
+    // Again later: at login Plasma can still be loading its shortcuts.
+    QTimer::singleShot(12000, this, [this] { borrowKeys(3); });
 }
 
 void KWinBackend::stop() {
@@ -366,6 +471,8 @@ void KWinBackend::Update(const QString& json) {
     i.focused = o["focused"].toBool();
     i.minimized = o["minimized"].toBool();
     i.fullscreen = o["fullscreen"].toBool();
+    i.desktop = o["desktop"].toString();
+    i.elsewhere = o["elsewhere"].toBool();
     bool found = false;
     for (auto& w : m_windows) {
         if (i.focused) w.focused = false;
@@ -378,7 +485,6 @@ void KWinBackend::Remove(const QString& id) {
     m_windows.removeIf([&](const WinInfo& w) { return w.id == id; });
     emit changed();
 }
-void KWinBackend::Hotkey(const QString& id) { emit shortcut(id); }
 
 WindowManager* WindowManager::create(QObject* parent) {
     const QByteArray forced = qgetenv("ELVE_COMPOSITOR");

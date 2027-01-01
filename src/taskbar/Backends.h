@@ -45,16 +45,20 @@ public:
     void minimize(const QString& id) override;
     void close(const QString& id) override;
     void toggleMaximize(const QString& id) override;
+    QVector<VirtualDesktop> desktops() override;
+    void switchDesktop(const QString& id) override;
+    void addDesktop() override;
+    void removeDesktop(const QString& id) override;
 public slots:
+    void shortcutPressed(const QString& component, const QString& action, qlonglong time);
     Q_SCRIPTABLE void Reset();
     Q_SCRIPTABLE void Update(const QString& json);
     Q_SCRIPTABLE void Remove(const QString& id);
-    Q_SCRIPTABLE void Hotkey(const QString& id);
 private:
     void runScript(const QString& code, const QString& name);
     void action(const QString& id, const QString& code);
     void quitPlasma();
-    void borrowKeys();
+    void borrowKeys(int attempt);
     void borrowKey(int key, const QString& id);
     void returnKeys();
     int m_seq = 0;

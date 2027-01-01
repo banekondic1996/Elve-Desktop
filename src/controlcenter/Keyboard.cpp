@@ -126,9 +126,15 @@ private:
 
     void restyle() {                           // a radius over half the height would draw square
         const Theme& t = Theme::instance();
-        setStyleSheet(QString("QToolButton { border: none; border-radius: %1px; background: rgba(87,87,87,%2); font-size: 12px; }"
+        if (property("modern").toBool()) {     // new style: text only until hovered
+            setStyleSheet(QString("QToolButton { border: none; border-radius: %1px; background: transparent; font-size: 12px; }"
+                                  "QToolButton:hover { background: rgba(128,128,128,60); }")
+                              .arg(height() / 2 * t.roundness() / 100));
+            return;
+        }
+        setStyleSheet(QString("QToolButton { border: none; border-radius: %1px; background: rgba(%3,%3,%3,%2); font-size: 12px; }"
                               "QToolButton:hover { background: rgb(105,105,105); }")
-                          .arg(height() / 2 * t.roundness() / 100).arg(property("modern").toBool() ? 0 : t.pillColor().alpha()));
+                          .arg(height() / 2 * t.roundness() / 100).arg(t.pillColor().alpha()).arg(t.pillColor().red()));       // the calendar button's colour
     }
 
     QDBusMessage kde(const QString& method, const QVariantList& args = {}) {

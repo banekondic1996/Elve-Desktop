@@ -64,6 +64,7 @@ private:
     // "New style": a full-width bar with a centred dock and flat buttons.
     bool modern() const;
     int cellSize() const;
+    int thickness() const;
     void arrangeBar();                       // widget order for the chosen style
     void settleBar();                        // keep the dock centred, repaint, move the blur
     QWidget *m_pill = nullptr, *m_control = nullptr, *m_side = nullptr, *m_find = nullptr, *m_keyboard = nullptr;
@@ -103,7 +104,8 @@ private:
     void openSettings();
     void setAutoHidden(bool hidden);
     void showDesktop();
-    void cycleWindows(bool reverse);
+    void cycleWindows(bool reverse);      // Alt+Tab
+    void cycleDesktops(bool reverse);     // Meta+Tab
     void updateClock();
     int setting(const char* name, int fallback) const { return m_settings.value(name).toInt(fallback); }
     void setSetting(const QString& name, const QJsonValue& v);
@@ -128,5 +130,7 @@ private:
     QJsonObject m_settings;
     QStringList m_restore;               // windows minimised by "show desktop"
     QString m_lastFocused;
+    QStringList m_mru;                   // window ids, most recently used first
+    class Switcher* m_switcher = nullptr;
     bool m_hidden = false;
 };

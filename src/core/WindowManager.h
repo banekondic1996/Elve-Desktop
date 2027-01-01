@@ -13,6 +13,14 @@ struct WinInfo {
     bool minimized = false;
     bool maximized = false;
     bool fullscreen = false;
+    bool elsewhere = false;  // on a virtual desktop other than the one shown
+    QString desktop;         // that desktop's id; empty: on all of them
+};
+
+struct VirtualDesktop {
+    QString id;
+    QString name;
+    bool current = false;
 };
 
 // Window list and control. One backend per compositor; the shell's own surfaces are never listed.
@@ -54,6 +62,11 @@ public:
         activate(id);
     }
     virtual void toggleMaximize(const QString& id) { Q_UNUSED(id); }
+    // Virtual desktops; none listed where the compositor gives no control over them.
+    virtual QVector<VirtualDesktop> desktops() { return {}; }
+    virtual void switchDesktop(const QString& id) { Q_UNUSED(id); }
+    virtual void addDesktop() {}
+    virtual void removeDesktop(const QString& id) { Q_UNUSED(id); }
     virtual void setReservation(const QString& edge, int size) { Q_UNUSED(edge); Q_UNUSED(size); }
 signals:
     void changed();                                                        // list or state changed

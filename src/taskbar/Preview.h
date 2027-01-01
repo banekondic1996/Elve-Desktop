@@ -5,6 +5,10 @@
 #include <QLabel>
 #include <QTimer>
 #include <QWidget>
+#include <functional>
+
+// A window's picture, scaled to fit `bounds`; `done` is not called if the compositor gives none.
+void captureWindow(const QString& id, const QSize& bounds, QObject* context, std::function<void(const QImage&)> done);
 
 // The thumbnails that appear when the pointer rests on a task button.
 class Preview : public QObject {
@@ -19,7 +23,6 @@ public:
 
 private:
     void show();
-    void capture(const QString& id, QLabel* into);
     QWidget* m_window = nullptr;
     QTimer m_open, m_close;
     QList<WinInfo> m_windows;

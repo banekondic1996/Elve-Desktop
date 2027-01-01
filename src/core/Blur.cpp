@@ -156,6 +156,10 @@ bool enabled() {
     if (g_enabled < 0) g_enabled = Config::readObject("blur.json").value("enabled").toBool(true);
     return g_enabled;
 }
+bool active() {
+    const Globals* g = globals();
+    return enabled() && g && ((g->ext && g->extBlur) || g->kde);
+}
 void setEnabled(bool on) {
     g_enabled = on;
     Config::write("blur.json", QJsonObject{{"enabled", on}});

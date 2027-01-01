@@ -188,12 +188,19 @@ public:
         m_grid->setContextMenuPolicy(Qt::CustomContextMenu);
         row->addWidget(m_grid, 1);
         row->setContentsMargins(9, 16, 3, 12);              // the scrollbar reaches the edge
-        m_grid->verticalScrollBar()->setStyleSheet(
+        const QString bar =
             "QScrollBar:vertical { width: 14px; background: transparent; margin: 0; }"
             "QScrollBar::handle:vertical { background: rgba(128,128,128,110); border-radius: 5px; margin: 0 2px; min-height: 40px; }"
             "QScrollBar::handle:vertical:hover { background: rgba(150,150,150,180); }"
             "QScrollBar::add-line, QScrollBar::sub-line { height: 0; }"
-            "QScrollBar::add-page, QScrollBar::sub-page { background: none; }");
+            "QScrollBar::add-page, QScrollBar::sub-page { background: none; }";
+        m_grid->verticalScrollBar()->setStyleSheet(bar);
+        // With nothing to scroll the bar keeps its place but draws no handle.
+        connect(m_grid->verticalScrollBar(), &QScrollBar::rangeChanged, this, [this, bar](int low, int high) {
+            m_grid->verticalScrollBar()->setStyleSheet(high > low ? bar : bar + "QScrollBar::handle:vertical { background: transparent; }");
+        });
+        // Always there, so the width (and with it the columns) is the same in every category.
+        m_grid->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
         m_grid->viewport()->installEventFilter(this);
 
         m_grip = new Grip(this);
@@ -459,7 +466,7 @@ private:
     QStringList m_pinned;
     QList<AppEntry> m_apps;
     QString m_category = "all";
-    QListWidget *m_categories, *m_grid;
+    QListWidget *m_categories = nullptr, *m_grid = nullptr;
     QLineEdit* m_search;
     Grip* m_grip;
     QWidget* m_editor = nullptr;

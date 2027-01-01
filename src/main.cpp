@@ -1,3 +1,5 @@
+#include <QEvent>
+#include <QMenu>
 #include "Modules.h"
 #include "core/Config.h"
 #include "core/Popup.h"
@@ -45,6 +47,17 @@ static int sendCtl(int argc, char** argv) {
     return 1;
 }
 
+// Menus have rounded corners; without an alpha channel the square behind them shows.
+class RoundMenus : public QObject {
+public:
+    using QObject::QObject;
+    bool eventFilter(QObject* o, QEvent* e) override {
+        if (e->type() == QEvent::Polish)
+            if (auto* menu = qobject_cast<QMenu*>(o)) menu->setAttribute(Qt::WA_TranslucentBackground);
+        return false;
+    }
+};
+
 int main(int argc, char** argv) {
     if (argc > 1 && qstrcmp(argv[1], "ctl") == 0) return sendCtl(argc, argv);
 
@@ -63,6 +76,7 @@ int main(int argc, char** argv) {
 #endif
 
     QApplication app(argc, argv);
+    app.installEventFilter(new RoundMenus(&app));
     app.setApplicationName("elve-shell");
     app.setApplicationVersion("2.0.0");
     app.setDesktopFileName("elve-shell");

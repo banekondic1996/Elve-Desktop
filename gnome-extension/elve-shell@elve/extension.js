@@ -7,6 +7,7 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {Switcher} from './switcher.js';
 
 // Extensions that draw their own panels/icons; they are switched off (not uninstalled, and the
 // enabled-extensions setting is untouched) while the Elve taskbar is attached.
@@ -70,6 +71,7 @@ export default class ElveShellBridge extends Extension {
         this._conn(d, 'notify::focus-window', () => { this._changed(); this._reassertSoon(); });
         this._conn(d, 'restacked', () => this._reassertSoon());
         this._conn(global.window_manager, 'minimize', () => this._changed());
+        this._conn(global.workspace_manager, 'active-workspace-changed', () => this._changed());
         this._conn(global.window_manager, 'unminimize', () => this._changed());
         this._conn(Main.layoutManager, 'monitors-changed', () => this._fitAll());
         this._conn(global.display, 'window-demands-attention', (_d, w) => this._attention(w));
@@ -99,7 +101,8 @@ export default class ElveShellBridge extends Extension {
         if (!w || this._wsig.has(w)) return;
         const ids = [];
         for (const s of ['notify::title', 'notify::minimized', 'notify::maximized-horizontally',
-                         'notify::fullscreen', 'notify::appears-focused', 'notify::wm-class'])
+                         'notify::fullscreen', 'notify::appears-focused', 'notify::wm-class',
+                         'workspace-changed'])
             try { ids.push(w.connect(s, () => this._changed())); } catch (_) {}
         ids.push(w.connect('unmanaged', () => {
             this._wsig.delete(w); this._layers.delete(w); this._roles.delete(w); this._changed();
@@ -174,6 +177,7 @@ export default class ElveShellBridge extends Extension {
                 class: w.get_wm_class() || '', pid: w.get_pid(),
                 focused: w === focus, minimized: w.minimized,
                 maximized: this._maximized(w), fullscreen: w.is_fullscreen(),
+                elsewhere: !w.located_on_workspace(global.workspace_manager.get_active_workspace()),
                 x: r.x, y: r.y, width: r.width, height: r.height,
             });
         }
@@ -342,12 +346,18 @@ export default class ElveShellBridge extends Extension {
             }
         } catch (e) { console.warn('[elve-shell] shortcuts unavailable:', e.message); }
         try {
+            this._switcher = new Switcher();
+            this._switcher.enable();
+        } catch (e) { console.warn('[elve-shell] switcher unavailable:', e.message); }
+        try {
             this._overlayId = global.display.connect('overlay-key', () => this._emitShortcut('launcher'));
         } catch (_) {}
     }
     _removeShortcuts() {
         for (const name of this._kbNames || []) { try { Main.wm.removeKeybinding(name); } catch (_) {} }
         this._kbNames = [];
+        try { this._switcher?.disable(); } catch (_) {}
+        this._switcher = null;
         if (this._overlayId) { try { global.display.disconnect(this._overlayId); } catch (_) {} this._overlayId = 0; }
         try { if (this._shellKb && this._savedTray) this._shellKb.set_value('toggle-message-tray', this._savedTray); } catch (_) {}
         this._shellKb = null; this._savedTray = null; this._settings = null;

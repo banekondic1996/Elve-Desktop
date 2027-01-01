@@ -10,6 +10,7 @@ namespace Blur {
 void attach(QWidget* window, std::function<QRegion()> region);   // region in window coordinates
 void refresh();                                                   // after the setting or a shape changed
 bool enabled();
+bool active();          // switched on and the compositor can do it
 void setEnabled(bool on);
 QRegion rounded(const QRect& r, int radius);
 }

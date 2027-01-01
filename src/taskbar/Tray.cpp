@@ -55,6 +55,7 @@ void popupBesideBar(QMenu* menu, QWidget* button) {
     // The menu must have no parent widget here. Creating the window of a child of the Tray also turns
     // the Tray and its parents into native subsurfaces, which wrecks the bar at fractional scaling.
     Q_ASSERT(!menu->parentWidget());
+    menu->ensurePolished();   // alpha channel must be chosen before the window exists
     menu->winId();
     QWindow* w = menu->windowHandle();
     w->setTransientParent(bar->windowHandle());
@@ -333,6 +334,7 @@ static void fillMenu(QMenu* menu, const QDBusArgument& node, const QString& serv
 // A menu opened from the overflow is its child popup, so both stay up.
 static void popupOver(QMenu* menu, QMenu* over, const QPoint& pos) {
     if (over) {
+        menu->ensurePolished();   // alpha channel must be chosen before the window exists
         menu->winId();                                   // safe: none of these have a parent widget
         menu->windowHandle()->setTransientParent(over->windowHandle());
         QObject::connect(over, &QMenu::aboutToHide, menu, &QMenu::close);

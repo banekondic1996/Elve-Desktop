@@ -3,6 +3,7 @@
 #include <QContextMenuEvent>
 #include "Taskbar.h"
 #include "Preview.h"
+#include "Switcher.h"
 #include "Modules.h"
 #include "Services.h"
 #include "Tray.h"
@@ -55,10 +56,26 @@ void BarButton::paintEvent(QPaintEvent*) {
     p.setRenderHint(QPainter::Antialiasing);
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     const Theme& t = Theme::instance();
-    p.setOpacity(dimmed ? 0.5 : 1.0);
+    p.setOpacity(dimmed && !qApp->property("elveNoFade").toBool() ? 0.5 : 1.0);
     const bool hot = underMouse() || isDown();
     const bool modern = qApp->property("elveModern").toBool();
     const QColor ink = t.dark() ? QColor(255, 255, 255) : QColor(0, 0, 0);
+    const QString active = qApp->property("elveActive").toString();   // how the window in front shows
+    const bool tinted = focusedApp && active != "glow" && active != "dots";
+    const QColor mark = focusedApp && active == "dots" ? t.accent() : t.dimTextColor();
+    // A soft ring: strokes following the button's shape, strongest just inside the edge.
+    auto glow = [&](qreal radius) {
+        if (!focusedApp || active != "glow") return;
+        static const int alphas[] = {22, 55, 90, 70, 45, 24, 10};
+        p.setBrush(Qt::NoBrush);
+        for (int i = 0; i < 7; ++i) {
+            QColor c = ink;
+            c.setAlpha(alphas[i]);
+            p.setPen(QPen(c, 1.15));
+            const qreal in = 0.5 + i;
+            p.drawRoundedRect(QRectF(rect()).adjusted(in, in, -in, -in), qMax(0.0, radius - i), qMax(0.0, radius - i));
+        }
+    };
     if (modern) {
         if (property("sliver").toBool()) {                    // Show Desktop: a slim handle
             QColor c = ink;
@@ -68,23 +85,28 @@ void BarButton::paintEvent(QPaintEvent*) {
             p.drawRoundedRect(QRectF(width() / 2.0 - 2, 2, 4, height() - 4), 2, 2);
             return;
         }
-        QColor c = focusedApp ? t.accent() : ink;            // flat until hovered or in front
-        c.setAlpha(focusedApp ? (hot ? 80 : 55) : (hot ? 34 : 0));
-        if (property("filled").toBool()) c = hot ? QColor(105, 105, 105) : t.pillColor();   // sidebar, search, calendar
+        QColor c = ink;                                       // flat until hovered; a ring when in front
+        c.setAlpha(hot ? 34 : 0);
+        if (tinted) { c = t.accent(); c.setAlpha(hot ? 80 : 55); }
         const qreal r = qMin(width(), height()) * 0.32 * t.roundness() / 100.0;
         p.setPen(Qt::NoPen);
         p.setBrush(c);
         p.drawRoundedRect(rect(), r, r);
-    } else if (!flat || hot) {
+        glow(r);
+    } else if (!flat || hot || focusedApp) {
+        QColor fill = hot ? QColor(105, 105, 105) : t.pillColor();
+        if (tinted) { fill = t.accent(); fill.setAlpha(hot ? 130 : 95); }
         p.setPen(Qt::NoPen);
-        p.setBrush(hot ? QColor(105, 105, 105) : t.pillColor());
+        p.setBrush(fill);
         const qreal r = qMin(width(), height()) / 2.0 * t.roundness() / 100.0;
         p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), r, r);
+        glow(r);
     }
     if (!icon().isNull()) {
-        QRect r({0, 0}, iconSize());
-        r.moveCenter(rect().center());
-        icon().paint(&p, r);
+        // Centre on the exact middle: whole-pixel rects drift off it at odd sizes and 110% scaling.
+        const QPixmap pm = icon().pixmap(iconSize(), devicePixelRatioF());
+        const QSizeF size = pm.deviceIndependentSize().scaled(QSizeF(iconSize()), Qt::KeepAspectRatio);
+        p.drawPixmap(QRectF(QPointF((width() - size.width()) / 2, (height() - size.height()) / 2), size), pm, pm.rect());
     } else if (modern && property("twoLine").toBool() && text().contains('\n')) {
         QFont f = font();                                     // time over date
         f.setPixelSize(qBound(11, height() / 2, 17));
@@ -105,11 +127,11 @@ void BarButton::paintEvent(QPaintEvent*) {
     if (windowCount > 0 && modern) {             // running marker: a bar, long when in front
         const qreal w = focusedApp ? 14 : windowCount > 1 ? 9 : 5;
         p.setPen(Qt::NoPen);
-        p.setBrush(focusedApp ? t.accent() : t.dimTextColor());
+        p.setBrush(mark);
         p.drawRoundedRect(QRectF((width() - w) / 2, height() - 3, w, 3), 1.5, 1.5);
     } else if (windowCount > 0) {                // running marker: up to three dots
         p.setPen(Qt::NoPen);
-        p.setBrush(focusedApp ? t.accent() : t.dimTextColor());
+        p.setBrush(mark);
         const int n = qMin(windowCount, 3);
         for (int i = 0; i < n; ++i)
             p.drawEllipse(QPointF(width() / 2.0 + (i - (n - 1) / 2.0) * 6, height() - 1.5), 1.5, 1.5);
@@ -258,6 +280,8 @@ Taskbar::Taskbar() {
     connect(shell.windows, &WindowManager::changed, this, [this] {
         for (const WinInfo& w : Shell::instance().windows->windows())
             if (w.focused && w.id != m_lastFocused) {
+                m_mru.removeAll(w.id);
+                m_mru.prepend(w.id);
                 m_lastFocused = w.id;
                 Shell::instance().panels->closeAll();    // another window took over
             }
@@ -499,10 +523,10 @@ void Taskbar::updateClock() {
     m_clock->setText(vertical ? time + '\n' + now.toString("dd.MM") : twoLine ? time + '\n' + date : full);
     m_clock->setToolTip(QLocale().toString(now.date(), QLocale::LongFormat));
     const QFontMetrics fm = m_clock->fontMetrics();
-    const int w = vertical ? qMin(m_bar->width(), qBound(32, setting("size", 43), 150)) - 8
+    const int w = vertical ? qMin(m_bar->width(), thickness()) - 6
                   : twoLine ? qMax(fm.horizontalAdvance(date), fm.horizontalAdvance(time) + 12) + 14
                             : fm.horizontalAdvance(full) + 22;
-    m_clock->setFixedSize(qMax(30, w), vertical ? 44 : twoLine ? cellSize() : cellSize() - 4);  // classic: as Show Desktop
+    m_clock->setFixedSize(qMax(30, w), vertical ? qMax(44, fm.height() * 2 + 10) : twoLine ? cellSize() : cellSize() - 4);  // classic: as Show Desktop
     m_clock->update();
 }
 
@@ -527,11 +551,24 @@ void Taskbar::clockMenu(const QPoint& pos) {
     popupBesideBar(menu, m_clock);
 }
 
+// The set size; a bar at the side is also never narrower than its clock and date.
+int Taskbar::thickness() const {
+    const int set = qBound(32, setting("size", 43), 150);
+    const QString pos = m_settings["position"].toString("bottom");
+    if ((pos != "left" && pos != "right") || !m_clock) return set;
+    QFont bold = m_clock->font();
+    bold.setBold(true);
+    bold.setPointSizeF(bold.pointSizeF() > 0 ? bold.pointSizeF() + 2 : 12);
+    const QString format = m_settings["clockFormat"].toString("d MMMM H:mm");
+    const QString time = format.contains("AP", Qt::CaseInsensitive) ? "12:00 PM" : "00:00";
+    return qMax(set, QFontMetrics(bold).horizontalAdvance(time) + 22);
+}
+
 void Taskbar::applyGeometry() {
     const QString pos = m_settings["position"].toString("bottom");
     qApp->setProperty("elveBar", pos);
     const bool vertical = pos == "left" || pos == "right";
-    const int thick = qBound(32, setting("size", 43), 150);
+    const int thick = thickness();
     const int widthPct = modern() ? 100 : qBound(30, setting("width", 100), 100);   // new style: edge to edge
     const QRect screen = QGuiApplication::primaryScreen()->geometry();
     const bool hidden = m_hidden && m_settings["autoHide"].toBool();
@@ -542,6 +579,8 @@ void Taskbar::applyGeometry() {
     const int length = vertical ? screen.height() : screen.width();
     const int margin = length * (100 - widthPct) / 200;
     qApp->setProperty("elveModern", modern());
+    qApp->setProperty("elveNoFade", m_settings["noFade"].toBool());
+    qApp->setProperty("elveActive", m_settings["activeStyle"].toString("background"));
     const int depth = hidden ? 2 : thick;
     if (pos == "top") s.anchors = Qt::TopEdge | Qt::LeftEdge | Qt::RightEdge;
     else if (pos == "left") s.anchors = Qt::LeftEdge | Qt::TopEdge | Qt::BottomEdge;
@@ -569,7 +608,6 @@ void Taskbar::applyGeometry() {
         b->setFixedSize(cell, cell);
         b->setIconSize({icon, icon});
     }
-    for (QWidget* w : {m_side, m_find, static_cast<QWidget*>(m_clock)}) { w->setProperty("filled", modern()); w->update(); }
     m_desk->setProperty("sliver", modern());
     if (!modern()) m_desk->setFixedSize(cell + 4, cell - 4);
     else m_desk->setFixedSize(vertical ? QSize(cell, 10) : QSize(10, cell));
@@ -617,6 +655,7 @@ QVector<Taskbar::Task> Taskbar::tasks() const {
     }
     auto* self = const_cast<Taskbar*>(this);
     for (const WinInfo& w : Shell::instance().windows->windows()) {
+        if (w.elsewhere) continue;          // the taskbar shows this desktop's windows
         const QString cacheKey = w.id + '\n' + w.appId;
         QString key = m_keyCache.value(cacheKey);
         if (key.isEmpty()) {
@@ -707,7 +746,7 @@ void Taskbar::rebuildTasks() {
         b->windowCount = t.windows.size();
         b->dimmed = t.windows.isEmpty();
         const int at = i + 1;                                        // 0 is the stretch
-        if (m_taskLayout->indexOf(b) != at) m_taskLayout->insertWidget(qMin(at, m_taskLayout->count() - 1), b);
+        if (m_taskLayout->indexOf(b) != at) m_taskLayout->insertWidget(qMin(at, m_taskLayout->count() - 1), b, 0, Qt::AlignCenter);
         b->show();
         b->update();
     }
@@ -1070,6 +1109,14 @@ void Taskbar::openSettings() {
         form->addRow(label, c);
     };
     check("New style", modern(), [this](bool on) { setSetting("style", on ? "modern" : "classic"); });
+    check("Don't fade taskbar icons", m_settings["noFade"].toBool(), [this](bool on) { setSetting("noFade", on); });
+    auto* active = new QComboBox;
+    active->addItem("Accent background", "background");
+    active->addItem("Glowing ring", "glow");
+    active->addItem("Accent dots", "dots");
+    active->setCurrentIndex(qMax(0, active->findData(m_settings["activeStyle"].toString("background"))));
+    connect(active, &QComboBox::currentIndexChanged, dlg, [this, active] { setSetting("activeStyle", active->currentData().toString()); });
+    form->addRow("Active window icon", active);
     check("Auto-hide taskbar", m_settings["autoHide"].toBool(), [this](bool on) {
         m_hidden = false;
         setSetting("autoHide", on);
@@ -1085,7 +1132,7 @@ void Taskbar::showDesktop() {
     Shell::instance().panels->closeAll();
     QStringList visible;
     for (const WinInfo& w : wm->windows())
-        if (!w.minimized) visible << w.id;
+        if (!w.minimized && !w.elsewhere) visible << w.id;
     if (visible.isEmpty()) {
         for (const QString& id : std::as_const(m_restore)) wm->activate(id);
         m_restore.clear();
@@ -1096,13 +1143,17 @@ void Taskbar::showDesktop() {
 }
 
 void Taskbar::cycleWindows(bool reverse) {
-    WindowManager* wm = Shell::instance().windows;
-    QStringList ids;
-    for (const WinInfo& w : wm->windows())
-        if (!w.minimized) ids << w.id;
-    if (ids.isEmpty()) return;
-    const int cur = ids.indexOf(m_lastFocused);
-    wm->activate(ids[(cur + (reverse ? -1 : 1) + ids.size()) % ids.size()]);
+    if (!m_switcher) m_switcher = new Switcher;
+    Shell::instance().panels->closeAll();
+    m_preview->hideNow();
+    m_switcher->step(reverse ? -1 : 1, m_mru);
+}
+
+void Taskbar::cycleDesktops(bool reverse) {
+    if (!m_switcher) m_switcher = new Switcher;
+    Shell::instance().panels->closeAll();
+    m_preview->hideNow();
+    m_switcher->stepDesktops(reverse ? -1 : 1);
 }
 
 void Taskbar::onShortcut(const QString& id) {
@@ -1110,6 +1161,8 @@ void Taskbar::onShortcut(const QString& id) {
     else if (id == "search" || id == "clipboard" || id == "control" || id == "calendar") showPanel(id);
     else if (id == "window-next") cycleWindows(false);
     else if (id == "window-prev") cycleWindows(true);
+    else if (id == "desktop-next") cycleDesktops(false);
+    else if (id == "desktop-prev") cycleDesktops(true);
     else if (id == "show-desktop") showDesktop();
     else if (id.startsWith("volume-") || id == "mute" || id.startsWith("layout")) {
         // Compositor-provided shortcuts reach the OSD and layout button through Shell.

@@ -147,7 +147,10 @@ void Preview::show() {
         };
         connect(close, &QToolButton::clicked, this, [this, id] { hideNow(); Shell::instance().windows->close(id); });
         row->addWidget(card);
-        if (Shell::instance().windows->name() == "kwin") capture(id, picture);
+        if (Shell::instance().windows->name() == "kwin") {
+            QPointer<QLabel> label(picture);
+            captureWindow(id, kThumb, this, [label](const QImage& image) { if (label) label->setPixmap(QPixmap::fromImage(image)); });
+        }
     }
 
     const QSize size = panel->sizeHint();
@@ -168,7 +171,7 @@ void Preview::show() {
 }
 
 // KWin writes the raw window image into a pipe (needs the permission in org.elve.Shell.desktop).
-void Preview::capture(const QString& id, QLabel* into) {
+void captureWindow(const QString& id, const QSize& bounds, QObject* context, std::function<void(const QImage&)> done) {
     int fds[2];
     if (::pipe2(fds, O_CLOEXEC) != 0) return;
     QDBusMessage m = QDBusMessage::createMethodCall("org.kde.KWin.ScreenShot2", "/org/kde/KWin/ScreenShot2", "org.kde.KWin.ScreenShot2",
@@ -178,12 +181,12 @@ void Preview::capture(const QString& id, QLabel* into) {
     ::close(fds[1]);
     // The pending call keeps its own copy of the write end, so end-of-file never comes:
     // take the size from the reply and read exactly that much.
-    auto* watcher = new QDBusPendingCallWatcher(pending, this);
-    QPointer<QLabel> label(into);
+    auto* watcher = new QDBusPendingCallWatcher(pending, context);
+    QPointer<QObject> alive(context);
     const int fd = fds[0];
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [fd, label](QDBusPendingCallWatcher* done) {
-        done->deleteLater();
-        const QDBusPendingReply<QVariantMap> reply = *done;
+    QObject::connect(watcher, &QDBusPendingCallWatcher::finished, context, [fd, alive, bounds, done](QDBusPendingCallWatcher* finished) {
+        finished->deleteLater();
+        const QDBusPendingReply<QVariantMap> reply = *finished;
         const QVariantMap r = reply.isError() ? QVariantMap() : reply.value();
         const int w = r["width"].toInt(), h = r["height"].toInt(), stride = r["stride"].toInt();
         const auto format = QImage::Format(r["format"].toUInt());
@@ -193,7 +196,7 @@ void Preview::capture(const QString& id, QLabel* into) {
             ::close(fd);
             return;
         }
-        std::thread([fd, label, w, h, stride, format, size] {
+        std::thread([fd, alive, bounds, done, w, h, stride, format, size] {
             QByteArray data(size, Qt::Uninitialized);
             qint64 got = 0;
             pollfd ready{fd, POLLIN, 0};
@@ -204,10 +207,10 @@ void Preview::capture(const QString& id, QLabel* into) {
             }
             ::close(fd);
             if (got < size || !qApp) return;
-            QMetaObject::invokeMethod(qApp, [data, label, w, h, stride, format] {
-                if (!label) return;
+            QMetaObject::invokeMethod(qApp, [data, alive, bounds, done, w, h, stride, format] {
+                if (!alive) return;
                 const QImage image(reinterpret_cast<const uchar*>(data.constData()), w, h, stride, format);
-                label->setPixmap(QPixmap::fromImage(image.scaled(kThumb, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+                done(image.scaled(bounds, Qt::KeepAspectRatio, Qt::SmoothTransformation));
             }, Qt::QueuedConnection);
         }).detach();
     });
