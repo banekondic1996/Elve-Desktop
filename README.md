@@ -12,6 +12,8 @@ Now on Linux i use KDE, it's not bad, but i believe i can make it better. <br>
 And based on what i already have it does look better.
 </br>
 
+**To fix:** <a href='TOFIX.md'>Link</a> </br>
+
 **Screenshots** are of NW.JS web app edition which is in main branch, this branch is Qt edition that uses less ram but is still being developed.
 
   **Desktop + volume OSD:**
