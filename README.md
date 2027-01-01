@@ -1,7 +1,7 @@
 # <img src="elvelogo.png" height="48px" width="auto"> Elve desktop
 **Elve - Linux Desktop Enviroment** (Qt edition, web app edition is in main branch)</br>
-Works with Kwin (KDE), labwc, Gnome</br>
-It's not finished and needs a lot of work, but I use it daily now </br>
+Works with Kwin (KDE), labwc, Gnome </br>
+
 
 **Why I'm i making this?** </br>
 Well project started the day i switched to Windows 11 and it was missing small taskbar option, </br>
