@@ -1,27 +1,43 @@
-# Elve Shell, Qt/C++ port
+# <img src="elvelogo.png" height="48px" width="auto"> Elve desktop
+**Elve - Linux Desktop Enviroment** (Qt edition, web app edition is in main branch)</br>
+Works with Kwin (KDE), labwc, Gnome</br>
+It's not finished and needs a lot of work, but I use it daily now </br>
 
-A native replacement for the NW.js shell. One binary, `elve-shell`.
+**Why I'm i making this?** </br>
+Well project started the day i switched to Windows 11 and it was missing small taskbar option, </br>
+then i used StartItAllBack, but Microhard decided to ban that app and many other things related to updates, </br>
+i switched to Linux and started converting it to work on Linux, which i though would be easy, but it's not, </br>
+Firstly Win32 api is much easier to use, then fighting Wayland and writing own compositor for linux. <br>
+Now on Linux i use KDE, it's not bad, but i believe i can make it better. <br>
+And based on what i already have it does look better.
+</br>
 
-## Status of this build
+**Important!** You have to download nw.js SDK and put it into "/node_modules/nw/nwjs" create 'nwjs' folder there, otherwise app will crash trying to open dev tools </br></br>
+**Screenshots** are of NW.JS web app edition which is in main branch, this branch is Qt edition that uses less ram but is still being developed.
 
-| Part | State |
-|---|---|
-| Taskbar: window list, pinned apps, grouping, tray, clipboard, notifications, settings | ported |
-| Window thumbnails on hover | ported, see below |
-| AppImages missing from the taskbar | fixed |
-| App menu, search | ported |
-| Control center, calendar, volume popup, keyboard layout | ported |
-| Edgy sidebar (offline tabs, no web views) | ported |
-| Desktop (wallpaper, icons, file operations, widgets) | ported |
+  **Desktop + volume OSD:**
+  <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/1c966dd8-4e30-444e-93dc-1b0bb9889d51" />
+  **Control center:**
+  <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/6e9a7e34-7572-4967-8d5b-a0ff1ca52ba6" />
+  **App menu:**
+  <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/922d5a4e-dd4a-4099-b157-aa9872ff9463" />
+  **Offline mode sidebar:**
+  <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/60073c96-d36f-4a0b-ab29-f19d5e8350ce" />
+  **Online mode sidebar:**
+  <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/49b16798-a0fb-4539-b977-6afbf120b1e5" />
+  **Widgets:**
+  <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/0fa24c96-2239-403c-b888-b12b2abfd429" />
+  **Notifications + clipboard history:**
+  <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/a5f8ba66-0324-441f-9c3e-ceb33c0ba8e3" />
+  **Desktop page 2 + widgets moving (red tray icons are KDE overspawning screen portal bug that i had on my PC when running OBS):**
+  <img width="1920" height="1080" alt="elve-desktop" src="https://github.com/user-attachments/assets/8ec3bc68-266e-426e-b6dc-37d2dcfc67b1" />
 
-Not ported: custom HTML widgets (they need a web view), IP-based weather location, EXIF fields,
-the multi-screen settings dialog (extra screens show the wallpaper), the desktop find bar,
-the KDE blur effect and the plain X11 window backend.
 
-Window thumbnails come from KWin. They need the installed package, because KWin grants the
-permission to `/usr/bin/elve-shell` only. Without it the preview shows the app icon.
+**Project to-do and problems:** <a href="https://github.com/banekondic1996/Elve-Desktop/blob/main/TOFIX.md">link</a>
 
-## Ubuntu 25.04 with Plasma 6.3
+---
+
+## Tested on Ubuntu 25.04 with Plasma 6.3
 
 Install the package (from the folder that holds it):
 
@@ -36,14 +52,13 @@ Close the old NW.js shell, then start the new one from a Plasma Wayland session:
 While Elve runs on KWin it takes over from Plasma, and gives everything back when it quits:
 
 - `plasmashell` (Plasma's panel and desktop) is stopped, then started again.
-- The Win (Meta) key opens the Elve app menu, and Meta+V opens the Elve clipboard.
+- Meta+V opens the Elve clipboard instead of Plasma's.
 - Notifications are shown by Elve. A running `mako` is closed.
 
 With `--no-desktop`, `plasmashell` keeps running, so remove its panel yourself if you don't want two.
 
 If Elve crashes or is force-killed, it cannot restore Plasma. Run `plasmashell &` or log out and
-in. The borrowed keys are recorded in `~/.config/elve/borrowed_keys.json`, so starting Elve again and
-quitting it normally gives Meta and Meta+V back to Plasma.
+in. If Meta+V no longer opens Plasma's clipboard, set it again in System Settings, Shortcuts.
 
 Blur behind the taskbar, sidebar and panels uses `ext-background-effect-v1` where the compositor
 offers it, and KDE's blur protocol otherwise (Plasma 6.3). It needs KWin's Blur desktop effect, and
@@ -56,9 +71,6 @@ To start Elve at login:
     printf '[Desktop Entry]\nType=Application\nName=Elve Shell\nExec=elve-session\n' > ~/.config/autostart/elve-shell.desktop
 
 To undo it, delete that file and run `sudo apt remove elve-shell`.
-
-Ubuntu 25.04 is past its support period. If `apt` cannot download the dependencies, its
-package sources need to point at old-releases.ubuntu.com.
 
 ## Build from source
 
